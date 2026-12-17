@@ -166,6 +166,7 @@ function migrateTemplates(value: unknown): WatermarkTemplate[] {
           {
             text,
             fontFamily: migratedFontFamily,
+            thicknessPercent: 0,
             color,
             opacity,
             fontSizePx: Math.round(fontSizePercent * 14.56),
@@ -197,6 +198,8 @@ function normalizeLayers(layers: WatermarkLayer[]): WatermarkLayer[] {
   return normalized.map((layer, index) => ({
     text: layer.text ?? "@test",
     fontFamily: layer.fontFamily ?? "Arial",
+    thicknessPercent: typeof layer.thicknessPercent === "number"
+      ? Math.max(0, Math.min(6, layer.thicknessPercent)) : 0,
     color: layer.color ?? "#ffffff",
     opacity: typeof layer.opacity === "number" ? layer.opacity : 0.82,
     fontSizePx:

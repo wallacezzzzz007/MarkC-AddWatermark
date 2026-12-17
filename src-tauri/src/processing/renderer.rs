@@ -31,7 +31,17 @@ pub fn render_text_watermark(
     let (anchor_x, anchor_y) = anchor_point(image.width(), image.height(), watermark);
     let opacity = watermark.opacity.clamp(0.0, 1.0);
     let color = parse_hex_color(&watermark.color)?;
-    let layer = rasterize_text_layer(color, scale, &font, text, opacity, bounds, &mut metrics);
+    let thickness = (font_size * watermark.thickness_percent.clamp(0.0, 6.0) / 100.0).min(16.0);
+    let layer = rasterize_text_layer(
+        color,
+        scale,
+        &font,
+        text,
+        opacity,
+        bounds,
+        &mut metrics,
+        thickness,
+    );
     composite_rotated_layer(
         image,
         &layer,
@@ -55,8 +65,9 @@ fn rasterize_text_layer(
     opacity: f32,
     bounds: TextBounds,
     metrics: &mut TextMetrics,
+    thickness: f32,
 ) -> RgbaImage {
-    let padding = TEXT_LAYER_PADDING;
+    let padding = TEXT_LAYER_PADDING + thickness.ceil();
     let min_x = bounds.min_x.min(0.0) - padding;
     let min_y = bounds.min_y.min(0.0) - padding;
     let max_x = bounds.max_x.max(metrics.width) + padding;
@@ -94,7 +105,35 @@ fn rasterize_text_layer(
         });
     });
 
+    if thickness > 0.0 {
+        layer = thicken_text_layer(&layer, color, thickness, true);
+        layer = thicken_text_layer(&layer, color, thickness, false);
+    }
+
     layer
+}
+
+fn thicken_text_layer(
+    source: &RgbaImage,
+    color: [u8; 3],
+    radius: f32,
+    horizontal: bool,
+) -> RgbaImage {
+    let reach = radius.ceil() as i32;
+    RgbaImage::from_fn(source.width(), source.height(), |x, y| {
+        let alpha = (-reach..=reach)
+            .filter_map(|offset| {
+                let (dx, dy) = if horizontal { (offset, 0) } else { (0, offset) };
+                let sample_x = x.checked_add_signed(dx)?;
+                let sample_y = y.checked_add_signed(dy)?;
+                let sample = source.get_pixel_checked(sample_x, sample_y)?;
+                let coverage = (radius + 1.0 - offset.abs() as f32).min(1.0);
+                Some((sample[3] as f32 * coverage).round() as u8)
+            })
+            .max()
+            .unwrap_or(0);
+        Rgba([color[0], color[1], color[2], alpha])
+    })
 }
 
 fn write_text_layer_pixel(pixel: &mut Rgba<u8>, color: [u8; 3], alpha: f32) {
@@ -666,6 +705,25 @@ mod tests {
     use crate::domain::export::{WatermarkAnchor, WatermarkExport};
 
     #[test]
+    fn thickness_increases_coverage_without_increasing_opacity() {
+        let mut normal = RgbaImage::new(320, 220);
+        let mut thick = normal.clone();
+        let mut watermark = watermark();
+        watermark.font_size_px = 48.0;
+        watermark.opacity = 0.5;
+
+        render_text_watermark(&mut normal, &watermark).unwrap();
+        watermark.thickness_percent = 4.0;
+        render_text_watermark(&mut thick, &watermark).unwrap();
+
+        assert!(
+            thick.pixels().filter(|p| p[3] > 0).count()
+                > normal.pixels().filter(|p| p[3] > 0).count()
+        );
+        assert!(thick.pixels().all(|p| p[3] <= 128));
+    }
+
+    #[test]
     fn opacity_zero_leaves_pixels_unchanged() {
         let mut image = RgbaImage::from_pixel(240, 160, Rgba([120, 160, 200, 255]));
         let original = image.clone();
@@ -967,6 +1025,7 @@ mod tests {
             visible: true,
             text: "Sample Watermark".to_string(),
             font_family: "Arial".to_string(),
+            thickness_percent: 0.0,
             color: "#ffffff".to_string(),
             opacity: 1.0,
             font_size_px: 0.0,

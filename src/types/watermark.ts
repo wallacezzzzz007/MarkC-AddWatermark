@@ -13,6 +13,7 @@ export type WatermarkAnchor =
 export type WatermarkDraft = {
   text: string;
   fontFamily: string;
+  thicknessPercent: number;
   color: string;
   opacity: number;
   fontSizePx: number;

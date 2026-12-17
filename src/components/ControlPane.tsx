@@ -356,6 +356,20 @@ export function ControlPane({
           </select>
         </label>
         <label>
+          Thickness
+          <span className="range-row">
+            <input
+              type="range"
+              min={0}
+              max={6}
+              step={0.5}
+              value={watermark.thicknessPercent}
+              onChange={(event) => editor.setThicknessPercent(event.currentTarget.valueAsNumber)}
+            />
+            <span>{watermark.thicknessPercent}%</span>
+          </span>
+        </label>
+        <label>
           Size
           <span
             className="range-row size-row"

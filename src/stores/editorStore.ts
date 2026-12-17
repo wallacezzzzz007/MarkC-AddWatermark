@@ -17,6 +17,7 @@ const ANCHOR_POSITIONS: Record<WatermarkAnchor, Pick<WatermarkDraft, "x" | "y">>
 const DEFAULT_WATERMARK: WatermarkDraft = {
   text: "@test",
   fontFamily: "Arial",
+  thicknessPercent: 0,
   color: "#ffffff",
   opacity: 0.82,
   fontSizePx: 47,
@@ -39,6 +40,7 @@ export type EditorStore = {
   toggleWatermarkVisibility: (id: string) => void;
   setText: (text: string) => void;
   setFontFamily: (fontFamily: string) => void;
+  setThicknessPercent: (thicknessPercent: number) => void;
   setColor: (color: string) => void;
   setOpacity: (opacity: number) => void;
   setFontSizePx: (fontSizePx: number, imageHeight?: number) => void;
@@ -132,6 +134,8 @@ export function useEditorStore(): EditorStore {
         ),
       ),
     setText: (text) => updateSelected((current) => ({ ...current, text })),
+    setThicknessPercent: (thicknessPercent) =>
+      updateSelected((current) => ({ ...current, thicknessPercent })),
     setFontFamily: (fontFamily) =>
       updateSelected((current) => ({ ...current, fontFamily })),
     setColor: (color) => updateSelected((current) => ({ ...current, color })),

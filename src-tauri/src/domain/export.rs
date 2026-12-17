@@ -22,6 +22,8 @@ pub struct WatermarkExport {
     pub text: String,
     #[serde(default = "default_font_family")]
     pub font_family: String,
+    #[serde(default)]
+    pub thickness_percent: f32,
     pub color: String,
     pub opacity: f32,
     #[serde(default)]
@@ -173,6 +175,7 @@ impl Default for WatermarkExport {
             visible: true,
             text: String::new(),
             font_family: default_font_family(),
+            thickness_percent: 0.0,
             color: "#ffffff".to_string(),
             opacity: 1.0,
             font_size_px: 0.0,

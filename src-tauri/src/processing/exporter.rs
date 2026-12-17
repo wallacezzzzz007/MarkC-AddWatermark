@@ -545,6 +545,7 @@ mod tests {
                 visible: true,
                 text: "Sample Watermark".to_string(),
                 font_family: "Arial".to_string(),
+                thickness_percent: 0.0,
                 color: "#ffffff".to_string(),
                 opacity: 0.85,
                 font_size_px: 47.0,

@@ -277,8 +277,10 @@ export function PreviewPane({ asset, editor, isImporting }: PreviewPaneProps) {
                 }}
                 style={{
                   color: layer.color,
+                  contain: layer.thicknessPercent > 0 ? "layout style" : undefined,
                   fontFamily: fontStack(layer.fontFamily),
                   fontSize: `${Math.max(12, layer.fontSizePx * previewScale)}px`,
+                  WebkitTextStrokeWidth: `${2 * Math.min(16, layer.fontSizePx * layer.thicknessPercent / 100) * previewScale}px`,
                   left: `${layer.x * 100}%`,
                   opacity: layer.opacity,
                   top: `${layer.y * 100}%`,
