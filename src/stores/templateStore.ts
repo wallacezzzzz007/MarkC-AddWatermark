@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { uniqueTemplateName } from "../lib/format";
 import type { OutputRules } from "../types/output";
 import type { WatermarkDraft, WatermarkLayer } from "../types/watermark";
 
@@ -107,18 +108,6 @@ export function useTemplateStore(): TemplateStore {
     setDefaultTemplate: setDefaultTemplateId,
     selectTemplate: setSelectedTemplateId,
   };
-}
-
-function uniqueTemplateName(name: string, existingNames: string[]): string {
-  const existing = new Set(existingNames);
-  if (!existing.has(name)) return name;
-
-  let suffix = 1;
-  while (existing.has(`${name}-${suffix}`)) {
-    suffix += 1;
-  }
-
-  return `${name}-${suffix}`;
 }
 
 function migrateTemplates(value: unknown): WatermarkTemplate[] {

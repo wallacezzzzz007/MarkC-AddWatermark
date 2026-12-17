@@ -217,7 +217,7 @@ export function ControlPane({
     <aside className="pane control-pane" aria-label="Watermark controls">
       <div className="pane-header">
         <div>
-          <h2>Controls</h2>
+          <h2>Watermark Controls</h2>
         </div>
       </div>
 

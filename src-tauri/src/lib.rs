@@ -8,6 +8,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            commands::collage::save_collage,
             commands::export::export_selected_image,
             commands::export::export_batch,
             commands::export::cancel_batch_export,

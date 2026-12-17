@@ -10,13 +10,16 @@ export type LibraryStore = {
   importError: string | null;
   addImportResult: (result: ImportResult) => void;
   setSelectedId: (id: string | null) => void;
+  moveAsset: (id: string, target: string, after?: boolean) => void;
   removeAsset: (id: string) => void;
   clearLibrary: () => void;
   setImporting: (isImporting: boolean) => void;
   setImportError: (error: string | null) => void;
 };
 
-export function useLibraryStore(): LibraryStore {
+const filenameOrder = new Intl.Collator(undefined, { numeric: true });
+
+export function useLibraryStore(sortImports = false): LibraryStore {
   const [assets, setAssets] = useState<ImageAsset[]>([]);
   const [skipped, setSkipped] = useState<SkippedImport[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -31,7 +34,9 @@ export function useLibraryStore(): LibraryStore {
   function addImportResult(result: ImportResult) {
     setAssets((current) => {
       const byPath = new Map(current.map((asset) => [asset.path, asset]));
-      for (const asset of result.accepted) {
+      for (const asset of sortImports
+        ? [...result.accepted].sort((a, b) => filenameOrder.compare(a.filename, b.filename))
+        : result.accepted) {
         byPath.set(asset.path, asset);
       }
       const next = Array.from(byPath.values());
@@ -69,6 +74,18 @@ export function useLibraryStore(): LibraryStore {
     importError,
     addImportResult,
     setSelectedId,
+    moveAsset(id, target, after = false) {
+      if (id === target) return;
+      setAssets((current) => {
+        const asset = current.find((item) => item.id === id);
+        if (!asset) return current;
+        const next = current.filter((item) => item.id !== id);
+        const index = next.findIndex((item) => item.id === target);
+        if (index < 0) return current;
+        next.splice(index + Number(after), 0, asset);
+        return next;
+      });
+    },
     removeAsset,
     clearLibrary,
     setImporting,

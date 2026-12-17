@@ -1060,3 +1060,134 @@ button {
 .export-status.error {
   color: #9a2734;
 }
+
+.app-shell[hidden] {
+  display: none;
+}
+
+.mode-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mode-select,
+.collage-controls select,
+.collage-controls input[type="number"] {
+  min-width: 0;
+  min-height: 30px;
+  border: 1px solid #d7dfe7;
+  border-radius: 7px;
+  padding: 0 8px;
+  color: #344250;
+  background: #fff;
+}
+
+.mode-select {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.collage-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 8px;
+}
+
+.collage-export {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.collage-message {
+  overflow-wrap: anywhere;
+}
+
+.collage-stage canvas {
+  flex: none;
+  touch-action: none;
+  cursor: grab;
+}
+
+.collage-stage canvas:active {
+  cursor: grabbing;
+}
+
+.collage-zoom,
+.asset-sort-buttons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.collage-zoom input {
+  width: clamp(45px, 7vw, 120px);
+}
+
+.asset-sort-buttons {
+  flex-direction: column;
+}
+
+.asset-sort-buttons button {
+  border: 1px solid #d7dfe7;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.asset-row.insert-before {
+  box-shadow: inset 0 2px #1f6feb;
+}
+
+.asset-row.insert-after {
+  box-shadow: inset 0 -2px #1f6feb;
+}
+
+.asset-row.sortable {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+}
+
+.sortable .status-dot {
+  display: none;
+}
+
+.sortable .asset-remove {
+  position: static;
+  opacity: 1;
+}
+
+.sortable .thumb {
+  position: relative;
+  overflow: hidden;
+}
+
+.sortable .thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.asset-order {
+  position: absolute;
+  left: 2px;
+  bottom: 2px;
+  border-radius: 3px;
+  padding: 1px 4px;
+  color: #fff;
+  background: #22303d;
+}
+
+.collage-preview-frame {
+  position: relative;
+  flex: none;
+}
+
+.collage-preview-frame canvas {
+  display: block;
+}
+
+.collage-area-guide {
+  position: absolute;
+  pointer-events: none;
+  border: 1px dashed rgba(43, 95, 159, 0.55);
+}

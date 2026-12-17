@@ -221,9 +221,9 @@ mod tests {
 
         request.index = 8;
         request.output_rules.naming_rule = NamingRule::CustomPrefixIndex;
-        request.output_rules.custom_prefix = "bntxx".to_string();
+        request.output_rules.custom_prefix = "watermark".to_string();
         let result = export_selected_image(&request).unwrap();
-        assert!(result.output_path.ends_with("chosen/bntxx_008.png"));
+        assert!(result.output_path.ends_with("chosen/watermark_008.png"));
     }
 
     #[test]
@@ -543,7 +543,7 @@ mod tests {
             watermark: None,
             watermarks: vec![WatermarkExport {
                 visible: true,
-                text: "@bntxx_".to_string(),
+                text: "Sample Watermark".to_string(),
                 font_family: "Arial".to_string(),
                 color: "#ffffff".to_string(),
                 opacity: 0.85,

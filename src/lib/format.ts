@@ -22,3 +22,15 @@ export function formatSkipReason(reason: string): string {
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
 }
+
+export function uniqueTemplateName(name: string, existingNames: string[]): string {
+  const existing = new Set(existingNames);
+  if (!existing.has(name)) return name;
+
+  let suffix = 1;
+  while (existing.has(`${name}-${suffix}`)) {
+    suffix += 1;
+  }
+
+  return `${name}-${suffix}`;
+}

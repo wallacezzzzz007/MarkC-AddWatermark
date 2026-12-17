@@ -1,135 +1,78 @@
 # MarkC
 
-MarkC is an open-source desktop app for batch watermarking images. It is built
-with Tauri, React, TypeScript, and Rust, so the app can ship as a small native
-desktop utility while keeping the editing interface fast and familiar.
+MarkC is a macOS desktop app for batch watermarking and creating photo collages.
+Use the mode selector beside the app name to switch between **Watermark** and
+**Collage**.
 
 ## Features
 
-- Import one image, multiple images, or a whole folder.
-- Drag images or folders directly into the app.
-- Preview the selected image before export with fit, zoom, and before/after controls.
-- Add one or more text watermarks to the same image.
-- Select an individual watermark layer and tune its text, font, pixel size,
-  opacity, rotation, and color.
-- Use precise placement presets: top, center, bottom combined with left, center,
-  and right.
-- Drag each watermark freely, including partially outside the image edge. Export
-  clips the watermark naturally at the image boundary.
-- Use centerline guides and X/Y numeric controls for precise placement.
-- Save reusable templates. Templates include the full watermark layer group,
-  each layer's text, style, position, rotation, export naming, and metadata
-  settings.
-- Rename, duplicate, delete, and set a default template.
-- Keep template names unique automatically with `-1`, `-2`, and later suffixes.
-- Batch export all imported images with the same watermark layer group.
-- Cancel a batch export between images.
-- Choose an output folder, or use the default `Watermark export` folder beside
-  the source images.
-- Choose output naming rules, including original name plus watermark suffix,
-  watermark prefix plus original name, indexed names, or a custom prefix.
-- Preserve original image dimensions.
-- Keep source files read-only.
-- Handle JPEG EXIF orientation before writing the final output.
-- Manage image description metadata:
-  - Clear description metadata.
-  - Rewrite description metadata.
-  - Preserve description metadata where supported.
+- **Watermark** — Add multiple text layers, preview their placement, and batch
+  export with configurable file naming and description metadata.
+- **Collage** — Import images or folders, drag images to reorder them, and
+  preview a single composition. Set the number of rows, horizontal and vertical
+  gaps, and a canvas color and size. Use percentage margins or a centered
+  fixed-ratio layout area. Photos display in full by default, with an optional
+  crop-to-fill mode. Export a single JPG or PNG.
+- **Templates** — Save, rename, set a default, and delete templates. Watermark
+  and collage each have their own template library.
 
-## Supported Images
+Both modes accept JPG and PNG images.
 
-MarkC currently supports:
+## Install
 
-- JPEG / JPG
-- PNG
+Download the MarkC DMG for your Mac from Releases. Open it and drag MarkC into
+Applications. Choose `x64` for Intel or `aarch64` for Apple Silicon (M series).
 
-The app focuses on high-quality output while preserving the original image
-dimensions. PNG exports are lossless by format. JPEG exports are re-encoded by
-the image processing pipeline, so visual quality is kept high, but JPEG output is
-not byte-for-byte identical to the source.
+## Update MarkC
 
-## Download And Install
+Quit MarkC, download the newer DMG for your Mac, and replace MarkC in
+Applications. Saved Watermark and Collage templates, including their default
+selections, are stored locally and carry over when updating on the same Mac
+under the same user account.
 
-End users do not need Node.js, pnpm, Rust, or Tauri installed. They should
-download the macOS release package and install it like a normal desktop app.
+## Build macOS installers
 
-Current release target:
+On a Mac with Node.js, pnpm, Rust via rustup, and Xcode Command Line Tools, run
+`pnpm install` from the project root. Choose a build target based on the Mac
+that will run the app.
 
-- macOS: `.dmg`
+| Installer | Build target |
+| --- | --- |
+| Intel Mac | `x86_64-apple-darwin` |
+| Apple Silicon (M series) | `aarch64-apple-darwin` |
 
-Windows and Linux packages are not provided yet. Tauri can support those
-platforms later, but each operating system needs its own build artifact.
+### Intel DMG
 
-### macOS
+```bash
+rustup target add x86_64-apple-darwin
+pnpm tauri build --target x86_64-apple-darwin --bundles dmg
+```
 
-1. Download the latest MarkC `.dmg` from Releases.
-2. Open the `.dmg`.
-3. Drag MarkC into Applications.
-4. Open MarkC from Applications.
+Output: `src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/`.
 
-If macOS Gatekeeper warns that the app is from an unidentified developer, the
-release may need Apple Developer ID signing and notarization before public
-distribution.
+### Apple Silicon DMG
+
+```bash
+rustup target add aarch64-apple-darwin
+pnpm tauri build --target aarch64-apple-darwin --bundles dmg
+```
+
+Output: `src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/`.
+
+An Intel Mac can cross-compile the Apple Silicon build. Test native launch and
+export on an Apple Silicon Mac before distributing it.
+[Tauri macOS build documentation](https://v2.tauri.app/distribute/app-store/)
 
 ## Development
 
-Requirements:
-
-- Node.js
-- pnpm
-- Rust
-- Tauri system prerequisites for your operating system
-
-Install dependencies:
-
 ```bash
 pnpm install
-```
-
-Run the desktop app in development mode:
-
-```bash
 pnpm tauri dev
 ```
 
-Run frontend checks:
-
-```bash
-pnpm build
-```
-
-Run Rust tests:
-
-```bash
-cargo test --manifest-path src-tauri/Cargo.toml
-```
-
-Build release artifacts for the current operating system:
-
-```bash
-pnpm tauri build
-```
-
-MarkC currently publishes macOS packages only. If Windows or Linux support is
-added later, release packages should be built on their target operating systems,
-usually through CI:
-
-- macOS runner for `.dmg`
-- Windows runner for `.msi` / `.exe`
-- Linux runner for `.AppImage`, `.deb`, or `.rpm`
-
-## Metadata Notes
-
-MarkC intentionally limits metadata handling to description-like fields for the
-MVP:
-
-- PNG `tEXt Description`
-- JPEG EXIF `ImageDescription`
-
-`Clear` removes description metadata through the export pipeline. `Rewrite`
-writes the description provided by the user. `Preserve` reads the source
-description before export and writes it back to the output where supported.
+Run `pnpm build` for frontend checks and
+`cargo test --manifest-path src-tauri/Cargo.toml` for Rust tests.
 
 ## License
 
-MarkC is released under the MIT License. See [LICENSE](LICENSE).
+[MIT](LICENSE)

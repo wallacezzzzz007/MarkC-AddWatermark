@@ -26,7 +26,7 @@ export type ExportStore = {
 const DEFAULT_OUTPUT_RULES: OutputRules = {
   outputFolder: null,
   namingRule: "name-watermark",
-  customPrefix: "bntxx",
+  customPrefix: "watermark",
   metadataPolicy: "clear-description",
   description: "",
 };

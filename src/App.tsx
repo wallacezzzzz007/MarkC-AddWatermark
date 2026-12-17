@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import "./App.css";
+import { CollageWorkspace } from "./components/CollageWorkspace";
 import { ControlPane } from "./components/ControlPane";
 import { ImportPane } from "./components/ImportPane";
 import { PreviewPane } from "./components/PreviewPane";
@@ -9,6 +10,7 @@ import { useLibraryStore } from "./stores/libraryStore";
 import { useTemplateStore } from "./stores/templateStore";
 
 function App() {
+  const [mode, setMode] = useState<"watermark" | "collage">("watermark");
   const library = useLibraryStore();
   const editor = useEditorStore();
   const exportStore = useExportStore();
@@ -25,7 +27,7 @@ function App() {
         {
           byteSize: 1600000,
           extension: "png",
-          filename: "0_0-7.png",
+          filename: "sample-image-01.png",
           height: 1456,
           id: "qa-watermark-sample-1",
           path: "qa-watermark-sample-1",
@@ -36,8 +38,7 @@ function App() {
         {
           byteSize: 250000,
           extension: "jpeg",
-          filename:
-            "wallzzz007_A_green_apple_falls_into_green_water_dynamic_clean_a13bb084-f064-4596-8f4d-97f6d05cf489_2.jpeg",
+          filename: "sample-image-02.jpeg",
           height: 1456,
           id: "qa-watermark-sample-2",
           path: "qa-watermark-sample-2",
@@ -48,8 +49,7 @@ function App() {
         {
           byteSize: 1600000,
           extension: "png",
-          filename:
-            "wallzzz007_httpss.mj.runXpQ4w9lG4WE_fresh_cherry_tomatoes_spl_daa8004b-2d89-443f-8d61-7c43d12aad61_3.png",
+          filename: "sample-image-03.png",
           height: 1456,
           id: "qa-watermark-sample-3",
           path: "qa-watermark-sample-3",
@@ -62,21 +62,25 @@ function App() {
     });
   }, []);
 
+  const modeControl = (
+    <select className="mode-select" aria-label="Editing mode" value={mode}
+      onChange={(event) => setMode(event.target.value === "collage" ? "collage" : "watermark")}>
+      <option value="watermark">Watermark</option>
+      <option value="collage">Collage</option>
+    </select>
+  );
+
   return (
-    <div className={`app-shell ${exportStore.isExporting ? "exporting" : ""}`}>
-      <ImportPane exportResults={exportStore.results} library={library} />
-      <PreviewPane
-        asset={library.selectedAsset}
-        editor={editor}
-        isImporting={library.isImporting}
-      />
-      <ControlPane
-        editor={editor}
-        exportStore={exportStore}
-        library={library}
-        templateStore={templateStore}
-      />
-    </div>
+    <>
+      <div className={`app-shell ${exportStore.isExporting ? "exporting" : ""}`} hidden={mode !== "watermark"}>
+        {mode === "watermark" && (
+          <ImportPane exportResults={exportStore.results} library={library} modeControl={modeControl} />
+        )}
+        <PreviewPane asset={library.selectedAsset} editor={editor} isImporting={library.isImporting} />
+        <ControlPane editor={editor} exportStore={exportStore} library={library} templateStore={templateStore} />
+      </div>
+      <CollageWorkspace active={mode === "collage"} modeControl={modeControl} watermarkImages={library.assets} />
+    </>
   );
 }
 

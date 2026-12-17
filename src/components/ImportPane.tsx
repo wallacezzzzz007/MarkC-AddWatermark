@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { useEffect, useState, type DragEvent } from "react";
+import { useEffect, useState, type DragEvent, type ReactNode } from "react";
 import { basename, formatBytes, formatSkipReason } from "../lib/format";
 import { importFiles, importFolder } from "../lib/ipc";
 import type { LibraryStore } from "../stores/libraryStore";
@@ -10,6 +10,10 @@ import type { ImageAsset, ImportResult } from "../types/image";
 type ImportPaneProps = {
   exportResults: BatchExportItemResult[];
   library: LibraryStore;
+  modeControl?: ReactNode;
+  reorder?: boolean;
+  reuseImages?: () => void;
+  thumbnails?: ReadonlyMap<string, string>;
 };
 
 const IMAGE_FILTERS = [
@@ -19,7 +23,9 @@ const IMAGE_FILTERS = [
   },
 ];
 
-export function ImportPane({ exportResults, library }: ImportPaneProps) {
+const SORT_TYPE = "application/x-markc-collage-photo";
+
+export function ImportPane({ exportResults, library, modeControl, reorder, reuseImages, thumbnails }: ImportPaneProps) {
   const [isDragOver, setDragOver] = useState(false);
   const exportResultByPath = new Map(
     exportResults.map((result) => [result.sourcePath, result]),
@@ -52,7 +58,8 @@ export function ImportPane({ exportResults, library }: ImportPaneProps) {
           }
         })
         .then((cleanup) => {
-          unlisten = cleanup;
+          if (isMounted) unlisten = cleanup;
+          else cleanup();
         })
         .catch(() => {
           // Browser-only development does not expose Tauri webview drag events.
@@ -132,18 +139,18 @@ export function ImportPane({ exportResults, library }: ImportPaneProps) {
       aria-label="Import queue"
       onDragEnter={(event) => {
         event.preventDefault();
-        setDragOver(true);
+        if (!event.dataTransfer.types.includes(SORT_TYPE)) setDragOver(true);
       }}
       onDragOver={(event) => {
         event.preventDefault();
-        setDragOver(true);
+        if (!event.dataTransfer.types.includes(SORT_TYPE)) setDragOver(true);
       }}
       onDragLeave={() => setDragOver(false)}
       onDrop={(event) => void handleBrowserDrop(event)}
     >
       <div className="pane-header">
         <div>
-          <h1>MarkC</h1>
+          <div className="mode-heading"><h1>MarkC</h1>{modeControl}</div>
           <p>{library.assets.length} ready</p>
         </div>
         <button
@@ -166,9 +173,21 @@ export function ImportPane({ exportResults, library }: ImportPaneProps) {
         </button>
       </div>
 
+      {reuseImages && (
+        <button className="icon-button" type="button" onClick={reuseImages}>
+          Use Watermark Images
+        </button>
+      )}
+
       {library.importError && (
         <div className="notice error" role="alert">
-          {library.importError}
+          {reuseImages && (
+        <button className="icon-button" type="button" onClick={reuseImages}>
+          Use Watermark Images
+        </button>
+      )}
+
+      {library.importError}
         </div>
       )}
 
@@ -190,9 +209,18 @@ export function ImportPane({ exportResults, library }: ImportPaneProps) {
         </button>
       ) : (
         <div className="asset-list">
-          {library.assets.map((asset) => (
+          {library.assets.map((asset, index) => (
             <AssetRow
               asset={asset}
+              thumbnail={thumbnails?.get(asset.id)}
+              order={reorder ? index + 1 : undefined}
+              onMove={reorder ? (id, after) => library.moveAsset(id, asset.id, after) : undefined}
+              onMoveUp={reorder && index > 0
+                ? () => library.moveAsset(asset.id, library.assets[index - 1].id)
+                : undefined}
+              onMoveDown={reorder && index + 1 < library.assets.length
+                ? () => library.moveAsset(asset.id, library.assets[index + 1].id, true)
+                : undefined}
               exportResult={exportResultByPath.get(asset.path)}
               isSelected={library.selectedId === asset.id}
               key={asset.id}
@@ -225,20 +253,59 @@ function AssetRow({
   isSelected,
   onSelect,
   onRemove,
+  order,
+  thumbnail,
+  onMove,
+  onMoveUp,
+  onMoveDown,
 }: {
   asset: ImageAsset;
   exportResult?: BatchExportItemResult;
   isSelected: boolean;
   onSelect: () => void;
   onRemove: () => void;
+  order?: number;
+  thumbnail?: string;
+  onMove?: (id: string, after: boolean) => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
 }) {
+  const [dropSide, setDropSide] = useState<"before" | "after">();
   return (
     <div
-      className={`asset-row ${isSelected ? "selected" : ""}`}
+      className={`asset-row ${onMove ? "sortable" : ""} ${isSelected ? "selected" : ""} ${dropSide ? `insert-${dropSide}` : ""}`}
+      draggable={Boolean(onMove)}
+      onDragStart={(event) => {
+        if (!onMove) return;
+        event.dataTransfer.setData(SORT_TYPE, asset.id);
+        event.dataTransfer.effectAllowed = "move";
+      }}
+      onDragOver={(event) => {
+        if (!onMove || !event.dataTransfer.types.includes(SORT_TYPE)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = "move";
+        const rect = event.currentTarget.getBoundingClientRect();
+        setDropSide(event.clientY > rect.top + rect.height / 2 ? "after" : "before");
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropSide(undefined);
+      }}
+      onDrop={(event) => {
+        if (!onMove || !event.dataTransfer.types.includes(SORT_TYPE)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onMove(event.dataTransfer.getData(SORT_TYPE), dropSide === "after");
+        setDropSide(undefined);
+      }}
       onClick={onSelect}
     >
       <button className="asset-select" type="button">
-        <span className="thumb">{asset.extension.toUpperCase()}</span>
+        <span className="thumb">
+          {thumbnail && <img src={thumbnail} draggable={false} alt="" />}
+          {order !== undefined && <span className={thumbnail ? "asset-order" : undefined}>{order}</span>}
+          {order === undefined && asset.extension.toUpperCase()}
+        </span>
         <span className="asset-copy">
           <strong>{asset.filename}</strong>
           <small>
@@ -257,6 +324,14 @@ function AssetRow({
         }`}
         aria-label={exportResult ? (exportResult.success ? "Exported" : "Failed") : "Ready"}
       />
+      {onMove && (
+        <span className="asset-sort-buttons">
+          <button type="button" onClick={(event) => { event.stopPropagation(); onMoveUp?.(); }}
+            disabled={!onMoveUp} aria-label={`Move ${asset.filename} up`}>↑</button>
+          <button type="button" onClick={(event) => { event.stopPropagation(); onMoveDown?.(); }}
+            disabled={!onMoveDown} aria-label={`Move ${asset.filename} down`}>↓</button>
+        </span>
+      )}
       <button
         className="asset-remove"
         type="button"

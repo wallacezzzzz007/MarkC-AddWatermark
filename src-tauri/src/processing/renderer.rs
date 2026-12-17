@@ -869,7 +869,7 @@ mod tests {
         let original = RgbaImage::from_pixel(320, 240, Rgba([20, 30, 40, 255]));
         let mut image = original.clone();
         let mut watermark = watermark();
-        watermark.text = "@bntxx_".to_string();
+        watermark.text = "Sample Watermark".to_string();
         watermark.font_size_px = 42.0;
         watermark.rotation_degrees = 45.0;
         watermark.opacity = 1.0;
@@ -889,7 +889,7 @@ mod tests {
         let original = RgbaImage::from_pixel(320, 240, Rgba([20, 30, 40, 255]));
         let mut image = original.clone();
         let mut watermark = watermark();
-        watermark.text = "@bntxx_".to_string();
+        watermark.text = "Sample Watermark".to_string();
         watermark.font_size_px = 42.0;
         watermark.opacity = 1.0;
         watermark.x = 0.0;
@@ -908,7 +908,7 @@ mod tests {
         let original = RgbaImage::from_pixel(320, 240, Rgba([20, 30, 40, 255]));
         let mut image = original.clone();
         let mut watermark = watermark();
-        watermark.text = "@bntxx_".to_string();
+        watermark.text = "Sample Watermark".to_string();
         watermark.font_size_px = 42.0;
         watermark.rotation_degrees = -45.0;
         watermark.opacity = 1.0;
@@ -965,7 +965,7 @@ mod tests {
     fn watermark() -> WatermarkExport {
         WatermarkExport {
             visible: true,
-            text: "@bntxx_".to_string(),
+            text: "Sample Watermark".to_string(),
             font_family: "Arial".to_string(),
             color: "#ffffff".to_string(),
             opacity: 1.0,
