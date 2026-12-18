@@ -1,3 +1,5 @@
+import type { CanvasBorder } from "../lib/watermarkCanvas";
+
 export type NamingRule =
   | "name-watermark"
   | "watermark-name"
@@ -12,4 +14,5 @@ export type OutputRules = {
   customPrefix: string;
   metadataPolicy: MetadataPolicy;
   description: string;
+  canvasBorder: CanvasBorder;
 };

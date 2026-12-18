@@ -2,14 +2,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageDecoder, ImageReader};
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader, RgbaImage};
 
 use crate::domain::export::MetadataPolicy;
 use crate::domain::export::{
-    ExportResult, ExportSelectedRequest, NamingRule, OutputRules, WatermarkExport,
+    CanvasAlignment, CanvasBorder, ExportResult, ExportSelectedRequest, NamingRule, OutputRules,
+    WatermarkExport,
 };
 use crate::processing::metadata::{apply_metadata_policy, read_image_description};
-use crate::processing::renderer::render_text_watermark;
+use crate::processing::renderer::{parse_hex_color, render_text_watermark};
 
 const DEFAULT_EXPORT_FOLDER: &str = "Watermark export";
 const JPEG_QUALITY: u8 = 98;
@@ -36,12 +38,13 @@ pub fn export_selected_image(request: &ExportSelectedRequest) -> Result<ExportRe
         None
     };
     let mut image = load_source_image(&source_path)?.to_rgba8();
-    let width = image.width();
-    let height = image.height();
-
     for watermark in watermarks {
         render_text_watermark(&mut image, watermark)?;
     }
+
+    let image = apply_canvas_border(image, &request.output_rules.canvas_border)?;
+    let width = image.width();
+    let height = image.height();
 
     let output_path = next_output_path(&source_path, &request.output_rules, request.index)?;
     write_image(&output_path, DynamicImage::ImageRgba8(image))?;
@@ -69,6 +72,50 @@ pub fn export_selected_image(request: &ExportSelectedRequest) -> Result<ExportRe
         width,
         height,
     })
+}
+
+fn apply_canvas_border(image: RgbaImage, border: &CanvasBorder) -> Result<RgbaImage, String> {
+    if !border.enabled {
+        return Ok(image);
+    }
+
+    let ratio_width = u64::from(border.ratio_width);
+    let ratio_height = u64::from(border.ratio_height);
+    if ratio_width == 0 || ratio_height == 0 || ratio_width > 1000 || ratio_height > 1000 {
+        return Err("Canvas ratio values must be between 1 and 1000.".into());
+    }
+    let (width, height) = (u64::from(image.width()), u64::from(image.height()));
+    let (canvas_width, canvas_height) = if width * ratio_height < height * ratio_width {
+        ((height * ratio_width).div_ceil(ratio_height), height)
+    } else {
+        (width, (width * ratio_height).div_ceil(ratio_width))
+    };
+    if canvas_width == width && canvas_height == height {
+        return Ok(image);
+    }
+    if canvas_width > 32768 || canvas_height > 32768 || canvas_width * canvas_height > 128_000_000 {
+        return Err("The expanded canvas exceeds 32,768 pixels per side or 128 megapixels.".into());
+    }
+    let color = parse_hex_color(&border.color)?;
+    let offset = |extra: u64| match border.alignment {
+        CanvasAlignment::Start => 0,
+        CanvasAlignment::Center => extra / 2,
+        CanvasAlignment::End => extra,
+    };
+    let canvas_width = canvas_width as usize;
+    let canvas_height = canvas_height as usize;
+    let left = offset(canvas_width as u64 - width) as usize;
+    let top = offset(canvas_height as u64 - height) as usize;
+    let source_stride = width as usize * 4;
+    let canvas_stride = canvas_width * 4;
+    let mut pixels = [color[0], color[1], color[2], 255].repeat(canvas_width * canvas_height);
+    for (row, source) in image.as_raw().chunks_exact(source_stride).enumerate() {
+        let start = (top + row) * canvas_stride + left * 4;
+        pixels[start..start + source_stride].copy_from_slice(source);
+    }
+    let canvas = RgbaImage::from_raw(canvas_width as u32, canvas_height as u32, pixels)
+        .ok_or("Could not allocate expanded canvas.")?;
+    Ok(canvas)
 }
 
 pub fn renderable_watermarks(request: &ExportSelectedRequest) -> Vec<&WatermarkExport> {
@@ -150,6 +197,59 @@ mod tests {
     }
 
     #[test]
+    fn canvas_border_preserves_watermarked_pixels_and_aligns_each_image() {
+        use crate::domain::export::{CanvasAlignment, CanvasBorder};
+
+        let dir = test_dir("canvas_border");
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("portrait.png");
+        ImageBuffer::from_pixel(80, 120, Rgba([90_u8, 180, 210, 255]))
+            .save(&source)
+            .unwrap();
+        let original = fs::read(&source).unwrap();
+        let mut request = request(source.to_string_lossy().as_ref());
+
+        let normal = export_selected_image(&request).unwrap();
+        let watermarked = image::open(normal.output_path).unwrap().to_rgba8();
+        request.output_rules.canvas_border = CanvasBorder {
+            enabled: true,
+            ratio_width: 2,
+            ratio_height: 1,
+            color: "#123456".into(),
+            alignment: CanvasAlignment::Center,
+        };
+        let expanded = export_selected_image(&request).unwrap();
+        assert_eq!((expanded.width, expanded.height), (240, 120));
+        let image = image::open(expanded.output_path).unwrap().to_rgba8();
+        assert_eq!(*image.get_pixel(0, 0), Rgba([0x12, 0x34, 0x56, 255]));
+        assert_eq!(
+            image::imageops::crop_imm(&image, 80, 0, 80, 120).to_image(),
+            watermarked
+        );
+        assert_eq!(fs::read(&source).unwrap(), original);
+
+        let landscape = dir.join("landscape.png");
+        ImageBuffer::from_pixel(240, 100, Rgba([10_u8, 20, 30, 255]))
+            .save(&landscape)
+            .unwrap();
+        request.source_path = landscape.to_string_lossy().to_string();
+        request.output_rules.canvas_border.alignment = CanvasAlignment::End;
+        let expanded = export_selected_image(&request).unwrap();
+        assert_eq!((expanded.width, expanded.height), (240, 120));
+        let image = image::open(expanded.output_path).unwrap().to_rgba8();
+        assert_eq!(*image.get_pixel(0, 19), Rgba([0x12, 0x34, 0x56, 255]));
+        assert_eq!(*image.get_pixel(0, 20), Rgba([10, 20, 30, 255]));
+    }
+
+    #[test]
+    fn old_output_rules_default_to_disabled_border() {
+        let rules: OutputRules =
+            serde_json::from_str(r#"{"namingRule":"name-watermark"}"#).unwrap();
+        assert!(!rules.canvas_border.enabled);
+        assert_eq!(rules.canvas_border.ratio_width, 2);
+    }
+
+    #[test]
     fn exports_jpeg_and_uses_collision_safe_filename() {
         let dir = test_dir("export_jpeg");
         fs::create_dir_all(&dir).unwrap();
@@ -210,6 +310,7 @@ mod tests {
             custom_prefix: "unused".to_string(),
             metadata_policy: Default::default(),
             description: String::new(),
+            canvas_border: Default::default(),
         };
         let result = export_selected_image(&request).unwrap();
         assert!(result.output_path.ends_with("chosen/watermark_apple.png"));
@@ -480,6 +581,8 @@ mod tests {
             .save(&source)
             .unwrap();
         insert_jpeg_orientation(&source, 6);
+        let asset = crate::processing::image_info::read_image_asset(&source).unwrap();
+        assert_eq!((asset.width, asset.height), (50, 30));
 
         let result = export_selected_image(&request(source.to_string_lossy().as_ref())).unwrap();
 
@@ -549,6 +652,7 @@ mod tests {
                 color: "#ffffff".to_string(),
                 opacity: 0.85,
                 font_size_px: 47.0,
+                font_size_mode: Default::default(),
                 font_size_percent: 3.2,
                 rotation_degrees: 0.0,
                 x: 0.5,
@@ -706,7 +810,20 @@ fn write_image(path: &Path, image: DynamicImage) -> Result<(), String> {
         return Ok(());
     }
 
-    image
-        .save(path)
-        .map_err(|err| format!("Could not save output image: {err}"))
+    if extension != "png" {
+        return image
+            .save(path)
+            .map_err(|err| format!("Could not save output image: {err}"));
+    }
+    let file =
+        fs::File::create(path).map_err(|err| format!("Could not create output image: {err}"))?;
+    // PNG filtering changes compression speed and file size, never decoded pixels.
+    PngEncoder::new_with_quality(file, CompressionType::Fast, FilterType::Sub)
+        .write_image(
+            image.as_bytes(),
+            image.width(),
+            image.height(),
+            image.color().into(),
+        )
+        .map_err(|err| format!("Could not encode PNG output: {err}"))
 }

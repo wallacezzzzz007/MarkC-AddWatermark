@@ -3,7 +3,7 @@ use std::fs;
 use ab_glyph::{point, Font, FontArc, GlyphId, PxScale, ScaleFont};
 use image::{Rgba, RgbaImage};
 
-use crate::domain::export::{WatermarkAnchor, WatermarkExport};
+use crate::domain::export::{WatermarkAnchor, WatermarkExport, WatermarkSizeMode};
 
 const DEFAULT_FONT_CANDIDATES: &[&str] = &[
     "/System/Library/Fonts/Supplemental/Arial.ttf",
@@ -17,18 +17,46 @@ pub fn render_text_watermark(
     image: &mut RgbaImage,
     watermark: &WatermarkExport,
 ) -> Result<(), String> {
-    let text = watermark.text.trim();
-    if text.is_empty() {
+    let Some(patch) = render_watermark_patch(image.width(), image.height(), watermark)? else {
         return Ok(());
+    };
+    for (x, y, source) in patch.image.enumerate_pixels() {
+        if source[3] == 0 {
+            continue;
+        }
+        let pixel = image.get_pixel_mut(patch.x + x, patch.y + y);
+        blend_source_over(
+            pixel,
+            [source[0], source[1], source[2]],
+            source[3] as f32 / 255.0,
+        );
+    }
+    Ok(())
+}
+
+pub(crate) struct WatermarkPatch {
+    pub x: u32,
+    pub y: u32,
+    pub image: RgbaImage,
+}
+
+pub(crate) fn render_watermark_patch(
+    width: u32,
+    height: u32,
+    watermark: &WatermarkExport,
+) -> Result<Option<WatermarkPatch>, String> {
+    let text = watermark.text.trim();
+    if text.is_empty() || watermark.opacity <= 0.0 {
+        return Ok(None);
     }
 
     let font = load_font(&watermark.font_family)?;
-    let font_size = resolved_font_size(image.height(), watermark);
+    let font_size = resolved_font_size(height, watermark);
     let scale = PxScale::from(font_size);
     let bounds = text_visual_bounds(scale, &font, text)
         .ok_or_else(|| "Watermark has no drawable glyphs".to_string())?;
     let mut metrics = text_layout_metrics(scale, &font, text);
-    let (anchor_x, anchor_y) = anchor_point(image.width(), image.height(), watermark);
+    let (anchor_x, anchor_y) = anchor_point(width, height, watermark);
     let opacity = watermark.opacity.clamp(0.0, 1.0);
     let color = parse_hex_color(&watermark.color)?;
     let thickness = (font_size * watermark.thickness_percent.clamp(0.0, 6.0) / 100.0).min(16.0);
@@ -42,17 +70,16 @@ pub fn render_text_watermark(
         &mut metrics,
         thickness,
     );
-    composite_rotated_layer(
-        image,
+    Ok(rotated_watermark_patch(
+        width,
+        height,
         &layer,
         metrics,
         anchor_x,
         anchor_y,
         &watermark.anchor,
         watermark.rotation_degrees,
-    );
-
-    Ok(())
+    ))
 }
 
 const TEXT_LAYER_PADDING: f32 = 4.0;
@@ -106,34 +133,96 @@ fn rasterize_text_layer(
     });
 
     if thickness > 0.0 {
-        layer = thicken_text_layer(&layer, color, thickness, true);
-        layer = thicken_text_layer(&layer, color, thickness, false);
+        // Four directional expansions approximate a round stroke with less work
+        // than sampling every pixel inside a disk.
+        let diagonal = thickness * (1.0 - std::f32::consts::FRAC_1_SQRT_2);
+        let axis = thickness - 2.0 * diagonal;
+        let mut alpha: Vec<u8> = layer.pixels().map(|pixel| pixel[3]).collect();
+        let dimensions = (layer.width() as usize, layer.height() as usize);
+        for (radius, direction) in [
+            (axis, (1, 0)),
+            (axis, (0, 1)),
+            (diagonal, (1, 1)),
+            (diagonal, (1, -1)),
+        ] {
+            alpha = expand_alpha(&alpha, dimensions, radius, direction);
+        }
+        for (pixel, alpha) in layer.pixels_mut().zip(alpha) {
+            *pixel = Rgba([color[0], color[1], color[2], alpha]);
+        }
     }
 
     layer
 }
 
-fn thicken_text_layer(
-    source: &RgbaImage,
-    color: [u8; 3],
+// A monotonic sliding window finds the maximum alpha along each line in
+// linear time. The two fractional edge samples preserve the original
+// antialiasing when the stroke radius is not a whole pixel.
+fn expand_alpha(
+    source: &[u8],
+    dimensions: (usize, usize),
     radius: f32,
-    horizontal: bool,
-) -> RgbaImage {
-    let reach = radius.ceil() as i32;
-    RgbaImage::from_fn(source.width(), source.height(), |x, y| {
-        let alpha = (-reach..=reach)
-            .filter_map(|offset| {
-                let (dx, dy) = if horizontal { (offset, 0) } else { (0, offset) };
-                let sample_x = x.checked_add_signed(dx)?;
-                let sample_y = y.checked_add_signed(dy)?;
-                let sample = source.get_pixel_checked(sample_x, sample_y)?;
-                let coverage = (radius + 1.0 - offset.abs() as f32).min(1.0);
-                Some((sample[3] as f32 * coverage).round() as u8)
-            })
-            .max()
-            .unwrap_or(0);
-        Rgba([color[0], color[1], color[2], alpha])
-    })
+    direction: (isize, isize),
+) -> Vec<u8> {
+    let (width, height) = dimensions;
+    let (dx, dy) = direction;
+    let stride = dx + dy * width as isize;
+    let whole = radius.floor() as usize;
+    let edge = (radius + 1.0 - (whole + 1) as f32).clamp(0.0, 1.0);
+    let mut result = vec![0; source.len()];
+    let mut queue = Vec::new();
+    let mut expand_line = |x: usize, y: usize| {
+        let horizontal = if dx == 0 { usize::MAX } else { width - x };
+        let vertical = match dy {
+            1 => height - y,
+            -1 => y + 1,
+            _ => usize::MAX,
+        };
+        let length = horizontal.min(vertical);
+        let start = (y * width + x) as isize;
+        let index = |position: usize| (start + position as isize * stride) as usize;
+        queue.clear();
+        let mut head = 0;
+        let mut right = 0;
+
+        for center in 0..length {
+            let last = (center + whole).min(length - 1);
+            while right <= last {
+                let alpha = source[index(right)];
+                while queue.len() > head && source[index(*queue.last().unwrap())] <= alpha {
+                    queue.pop();
+                }
+                queue.push(right);
+                right += 1;
+            }
+            let first = center.saturating_sub(whole);
+            while queue[head] < first {
+                head += 1;
+            }
+            let mut alpha = source[index(queue[head])];
+            if edge > 0.0 {
+                for neighbor in [center.checked_sub(whole + 1), center.checked_add(whole + 1)] {
+                    if let Some(position) = neighbor.filter(|position| *position < length) {
+                        alpha = alpha.max((source[index(position)] as f32 * edge).round() as u8);
+                    }
+                }
+            }
+            result[index(center)] = alpha;
+        }
+    };
+
+    if dx != 0 {
+        for y in 0..height {
+            expand_line(0, y);
+        }
+    }
+    if dy != 0 {
+        let y = if dy > 0 { 0 } else { height - 1 };
+        for x in usize::from(dx != 0)..width {
+            expand_line(x, y);
+        }
+    }
+    result
 }
 
 fn write_text_layer_pixel(pixel: &mut Rgba<u8>, color: [u8; 3], alpha: f32) {
@@ -149,26 +238,23 @@ fn text_pixel_alpha(coverage: f32, opacity: f32) -> f32 {
     }
 }
 
-fn composite_rotated_layer(
-    image: &mut RgbaImage,
+fn rotated_watermark_patch(
+    image_width: u32,
+    image_height: u32,
     layer: &RgbaImage,
     metrics: TextMetrics,
     anchor_x: f32,
     anchor_y: f32,
     anchor: &WatermarkAnchor,
     rotation_degrees: f32,
-) {
+) -> Option<WatermarkPatch> {
     let radians = rotation_degrees.to_radians();
     let cos = radians.cos();
     let sin = radians.sin();
     let should_supersample = rotation_degrees.abs() > f32::EPSILON;
     let center_x = metrics.layer_box_x + metrics.width / 2.0;
     let center_y = metrics.layer_box_y + metrics.height / 2.0;
-    let Some(rotated_alpha_bounds) =
-        rotated_layer_alpha_bounds(layer, center_x, center_y, cos, sin)
-    else {
-        return;
-    };
+    let rotated_alpha_bounds = rotated_layer_alpha_bounds(layer, center_x, center_y, cos, sin)?;
     let rotated_box_bounds = rotated_box_bounds(metrics.width, metrics.height, cos, sin);
     let anchor_bounds = if matches!(anchor, WatermarkAnchor::Custom) {
         rotated_box_bounds
@@ -189,44 +275,37 @@ fn composite_rotated_layer(
     let dest_width = rotated_alpha_bounds.width().ceil().max(1.0) as i32 + 2;
     let dest_height = rotated_alpha_bounds.height().ceil().max(1.0) as i32 + 2;
 
-    for dest_y in 0..dest_height {
-        for dest_x in 0..dest_width {
-            let image_x = dest_left + dest_x;
-            let image_y = dest_top + dest_y;
-            if image_x < 0
-                || image_y < 0
-                || image_x >= image.width() as i32
-                || image_y >= image.height() as i32
-            {
-                continue;
-            }
-            let (world_x, world_y) = if should_supersample {
-                (image_x as f32 + 0.5, image_y as f32 + 0.5)
-            } else {
-                (image_x as f32, image_y as f32)
-            };
-
-            let source = sample_rotated_layer(
-                layer,
-                world_x,
-                world_y,
-                world_center_x,
-                world_center_y,
-                center_x,
-                center_y,
-                cos,
-                sin,
-                should_supersample,
-            );
-            let alpha = source[3] as f32 / 255.0;
-            if alpha <= 0.0 {
-                continue;
-            }
-
-            let pixel = image.get_pixel_mut(image_x as u32, image_y as u32);
-            blend_source_over(pixel, [source[0], source[1], source[2]], alpha);
-        }
+    let left = dest_left.max(0);
+    let top = dest_top.max(0);
+    let right = dest_left.saturating_add(dest_width).min(image_width as i32);
+    let bottom = dest_top
+        .saturating_add(dest_height)
+        .min(image_height as i32);
+    if right <= left || bottom <= top {
+        return None;
     }
+    let patch = RgbaImage::from_fn((right - left) as u32, (bottom - top) as u32, |x, y| {
+        let offset = if should_supersample { 0.5 } else { 0.0 };
+        let world_x = (left + x as i32) as f32 + offset;
+        let world_y = (top + y as i32) as f32 + offset;
+        Rgba(sample_rotated_layer(
+            layer,
+            world_x,
+            world_y,
+            world_center_x,
+            world_center_y,
+            center_x,
+            center_y,
+            cos,
+            sin,
+            should_supersample,
+        ))
+    });
+    Some(WatermarkPatch {
+        x: left as u32,
+        y: top as u32,
+        image: patch,
+    })
 }
 
 fn sample_rotated_layer(
@@ -413,14 +492,15 @@ fn rotated_box_bounds(width: f32, height: f32, cos: f32, sin: f32) -> TextBounds
 }
 
 fn resolved_font_size(image_height: u32, watermark: &WatermarkExport) -> f32 {
-    if watermark.font_size_px.is_finite() && watermark.font_size_px > 0.0 {
-        watermark
+    let relative = watermark.font_size_mode == WatermarkSizeMode::Relative;
+    if !relative && watermark.font_size_px.is_finite() && watermark.font_size_px > 0.0 {
+        return watermark
             .font_size_px
-            .clamp(8.0, image_height.max(8) as f32)
-    } else {
-        ((image_height as f32) * watermark.font_size_percent / 100.0)
-            .clamp(8.0, image_height.max(8) as f32)
+            .clamp(8.0, image_height.max(8) as f32);
     }
+    let minimum = if relative { 1.0 } else { 8.0 };
+    (image_height as f32 * watermark.font_size_percent / 100.0)
+        .clamp(minimum, image_height.max(8) as f32)
 }
 
 fn text_layout_metrics(scale: PxScale, font: &FontArc, text: &str) -> TextMetrics {
@@ -604,9 +684,9 @@ fn origin_for_anchor(
     }
 }
 
-fn parse_hex_color(value: &str) -> Result<[u8; 3], String> {
+pub(crate) fn parse_hex_color(value: &str) -> Result<[u8; 3], String> {
     let hex = value.trim().trim_start_matches('#');
-    if hex.len() != 6 {
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(format!("Invalid color '{value}'. Expected #RRGGBB."));
     }
 
@@ -703,6 +783,89 @@ mod tests {
 
     use super::render_text_watermark;
     use crate::domain::export::{WatermarkAnchor, WatermarkExport};
+
+    #[test]
+    fn fast_alpha_expansion_matches_direct_sampling() {
+        let width = 13;
+        let height = 9;
+        let source: Vec<u8> = (0..width * height).map(|i| (i * 61 % 251) as u8).collect();
+        for radius in [0.4_f32, 1.0, 2.75, 6.5, 16.0] {
+            for direction in [(1_isize, 0_isize), (0, 1), (1, 1), (1, -1)] {
+                let actual = super::expand_alpha(&source, (width, height), radius, direction);
+                let reach = radius.ceil() as isize;
+                for y in 0..height {
+                    for x in 0..width {
+                        let expected = (-reach..=reach)
+                            .filter_map(|offset| {
+                                let sx = x.checked_add_signed(offset * direction.0)?;
+                                let sy = y.checked_add_signed(offset * direction.1)?;
+                                if sx >= width || sy >= height {
+                                    return None;
+                                }
+                                let weight = (radius + 1.0 - offset.abs() as f32).min(1.0);
+                                Some((source[sy * width + sx] as f32 * weight).round() as u8)
+                            })
+                            .max()
+                            .unwrap();
+                        assert_eq!(actual[y * width + x], expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preview_patch_matches_export_for_thick_rotated_watermark() {
+        let width = 1648;
+        let height = 2944;
+        let mut watermark = watermark();
+        watermark.font_family = "Brush Script MT".to_string();
+        watermark.font_size_px = 200.0;
+        watermark.thickness_percent = 6.0;
+        watermark.rotation_degrees = 17.0;
+        watermark.opacity = 0.82;
+
+        let patch = super::render_watermark_patch(width, height, &watermark)
+            .unwrap()
+            .unwrap();
+        assert!(patch.image.width() < width);
+        assert!(patch.image.height() < height);
+        let mut rendered = RgbaImage::new(width, height);
+        render_text_watermark(&mut rendered, &watermark).unwrap();
+        let region = image::imageops::crop_imm(
+            &rendered,
+            patch.x,
+            patch.y,
+            patch.image.width(),
+            patch.image.height(),
+        )
+        .to_image();
+        for (preview, exported) in patch.image.pixels().zip(region.pixels()) {
+            assert_eq!(preview[3], exported[3]);
+            if preview[3] > 0 {
+                assert_eq!(&preview.0[..3], &exported.0[..3]);
+            }
+        }
+    }
+
+    #[test]
+    fn relative_size_scales_for_different_image_resolutions() {
+        use super::resolved_font_size;
+        use crate::domain::export::WatermarkSizeMode;
+
+        let mut watermark = watermark();
+        watermark.font_size_px = 200.0;
+        watermark.font_size_percent = 200.0 / 2944.0 * 100.0;
+        assert_eq!(resolved_font_size(2944, &watermark), 200.0);
+        assert_eq!(resolved_font_size(1456, &watermark), 200.0);
+
+        watermark.font_size_mode = WatermarkSizeMode::Relative;
+        let reference = resolved_font_size(2944, &watermark);
+        let smaller = resolved_font_size(1456, &watermark);
+        assert!((reference - 200.0).abs() < 0.001);
+        assert!((smaller - 98.913).abs() < 0.001);
+        assert!((reference / 2944.0 - smaller / 1456.0).abs() < 0.000001);
+    }
 
     #[test]
     fn thickness_increases_coverage_without_increasing_opacity() {
@@ -1029,6 +1192,7 @@ mod tests {
             color: "#ffffff".to_string(),
             opacity: 1.0,
             font_size_px: 0.0,
+            font_size_mode: Default::default(),
             font_size_percent: 18.0,
             rotation_degrees: 0.0,
             x: 0.5,

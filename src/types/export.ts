@@ -37,3 +37,10 @@ export type BatchExportResult = {
   failed: number;
   results: BatchExportItemResult[];
 };
+
+export type BatchExportProgress = {
+  completed: number;
+  total: number;
+  currentPath?: string;
+  latest?: BatchExportItemResult;
+};

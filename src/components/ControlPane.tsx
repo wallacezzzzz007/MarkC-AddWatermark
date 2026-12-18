@@ -1,16 +1,18 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { resolvedWatermarkSize } from "../lib/watermarkSize";
+import { watermarkCanvas, type CanvasBorder } from "../lib/watermarkCanvas";
 import { basename } from "../lib/format";
 import { cancelBatchExport, exportBatch } from "../lib/ipc";
 import type { EditorStore } from "../stores/editorStore";
 import type { ExportStore } from "../stores/exportStore";
 import type { LibraryStore } from "../stores/libraryStore";
 import type { TemplateStore } from "../stores/templateStore";
-import type { BatchExportItemResult } from "../types/export";
+import type { BatchExportProgress } from "../types/export";
 import type { ImageAsset } from "../types/image";
 import type { MetadataPolicy, NamingRule } from "../types/output";
-import type { WatermarkAnchor } from "../types/watermark";
+import type { WatermarkAnchor, WatermarkSizeMode } from "../types/watermark";
 
 type ControlPaneProps = {
   editor: EditorStore;
@@ -75,6 +77,7 @@ export function ControlPane({
   templateStore,
 }: ControlPaneProps) {
   const { watermark } = editor;
+  const border = exportStore.outputRules.canvasBorder;
   const [templateName, setTemplateName] = useState("Default watermark");
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const visibleWatermarks = editor.watermarks.filter(
@@ -87,11 +90,22 @@ export function ControlPane({
   const outputName = useMemo(() => {
     return previewOutputName(asset, exportStore.outputRules.namingRule, exportStore.outputRules.customPrefix);
   }, [asset, exportStore.outputRules.customPrefix, exportStore.outputRules.namingRule]);
+  const canvas = asset ? watermarkCanvas(asset.width, asset.height, border) : null;
   const imageHeight = asset?.height ?? 1456;
-  const sizePercent =
-    imageHeight > 0 ? (watermark.fontSizePx / imageHeight) * 100 : watermark.fontSizePercent;
-  const minFontPx = 8;
-  const maxFontPx = Math.max(24, Math.round(imageHeight * 0.16));
+  const relativeSize = watermark.fontSizeMode === "relative";
+  const resolvedSize = resolvedWatermarkSize(watermark, imageHeight);
+  const sizePercent = relativeSize ? watermark.fontSizePercent : resolvedSize / imageHeight * 100;
+  const sizeValue = relativeSize ? watermark.fontSizePercent : watermark.fontSizePx;
+  const minSize = relativeSize ? Math.min(0.01, sizeValue) : 8;
+  const maxSize = relativeSize
+    ? Math.max(16, Math.ceil(sizeValue))
+    : Math.max(24, Math.round(imageHeight * 0.16), sizeValue);
+
+  function changeSize(value: number) {
+    if (relativeSize) editor.setFontSizePercent(value);
+    else editor.setFontSizePx(value, imageHeight);
+  }
+
   const canExport =
     realAssets.length > 0 && visibleWatermarks.length > 0 && !exportStore.isExporting;
   const changeSignature = JSON.stringify({
@@ -113,28 +127,27 @@ export function ControlPane({
     setExportNotice(null);
   }, [changeSignature]);
 
+  const progressHandler = useRef(exportStore.recordProgress);
+  progressHandler.current = exportStore.recordProgress;
+  const progressPercent = Math.min(100, exportStore.results.length / Math.max(1, exportStore.total) * 100);
+
   useEffect(() => {
     if (!isTauriRuntime()) return;
-
     let isMounted = true;
     let unlisten: (() => void) | undefined;
-
-    listen<{ latest?: BatchExportItemResult }>("batch_export_progress", (event) => {
-      if (!isMounted || !event.payload.latest) return;
-      exportStore.recordProgressResult(event.payload.latest);
-    })
-      .then((cleanup) => {
-        unlisten = cleanup;
-      })
-      .catch(() => {
-        // The browser-only preview has no Tauri event bridge.
-      });
-
+    listen<BatchExportProgress>("batch_export_progress", (event) => {
+      if (isMounted) progressHandler.current(event.payload);
+    }).then((cleanup) => {
+      if (isMounted) unlisten = cleanup;
+      else cleanup();
+    }).catch(() => {
+      // The browser-only preview has no Tauri event bridge.
+    });
     return () => {
       isMounted = false;
       unlisten?.();
     };
-  }, [exportStore]);
+  }, []);
 
   async function chooseOutputFolder() {
     const selection = await open({
@@ -370,38 +383,42 @@ export function ControlPane({
           </span>
         </label>
         <label>
+          Size mode
+          <select value={watermark.fontSizeMode}
+            onChange={(event) => editor.setFontSizeMode(event.target.value as WatermarkSizeMode, imageHeight)}>
+            <option value="relative">Relative (%)</option>
+            <option value="fixed">Fixed (px)</option>
+          </select>
+        </label>
+        <label>
           Size
-          <span
-            className="range-row size-row"
-            title={`${sizePercent.toFixed(1)}% of image height`}
-          >
+          <span className="range-row size-row">
             <input
-              max={maxFontPx}
-              min={minFontPx}
-              step="1"
+              max={maxSize}
+              min={minSize}
+              step={relativeSize ? 0.01 : 1}
               type="range"
-              value={watermark.fontSizePx}
-              onChange={(event) =>
-                editor.setFontSizePx(Number(event.currentTarget.value), imageHeight)
-              }
+              value={sizeValue}
+              onChange={(event) => changeSize(event.currentTarget.valueAsNumber)}
             />
             <span className="number-with-unit">
               <input
-                aria-label="Watermark size in pixels"
-                inputMode="numeric"
-                max={maxFontPx}
-                min={minFontPx}
-                step="1"
+                aria-label={relativeSize ? "Watermark size in percent" : "Watermark size in pixels"}
+                inputMode={relativeSize ? "decimal" : "numeric"}
+                max={relativeSize ? 100 : Math.max(maxSize, imageHeight, 512)}
+                min={minSize}
+                step={relativeSize ? 0.01 : 1}
                 type="number"
-                value={watermark.fontSizePx}
-                onChange={(event) =>
-                  editor.setFontSizePx(Number(event.currentTarget.value), imageHeight)
-                }
+                value={relativeSize ? Number(sizeValue.toFixed(2)) : sizeValue}
+                onChange={(event) => changeSize(event.currentTarget.valueAsNumber)}
               />
-              <strong>px</strong>
+              <strong>{relativeSize ? "%" : "px"}</strong>
             </span>
           </span>
         </label>
+        <div className="collision-note">
+          {relativeSize ? `${Math.round(resolvedSize)} px on selected image` : `${sizePercent.toFixed(2)}% of selected image height`}
+        </div>
         <label>
           Opacity
           <span className="range-row">
@@ -516,6 +533,15 @@ export function ControlPane({
         </div>
       </InspectorSection>
 
+      <InspectorSection title="Canvas & Border">
+        <CanvasBorderControls border={border} onChange={exportStore.setCanvasBorder} />
+        {border.enabled && canvas && (
+          <div className="collision-note">
+            Output: {canvas.width} × {canvas.height} px for selected image
+          </div>
+        )}
+      </InspectorSection>
+
       <InspectorSection title="Export">
         <label>
           Output folder
@@ -568,15 +594,9 @@ export function ControlPane({
           <input value={outputName} readOnly />
         </label>
         <div className="collision-note">Existing files get -2, -3, ...</div>
-        <div className="progress-track">
-          <span
-            style={{
-              width:
-                exportStore.results.length > 0 || exportStore.isExporting
-                  ? `${Math.min(100, (exportStore.results.length / Math.max(1, realAssets.length)) * 100)}%`
-                  : "0%",
-            }}
-          />
+        <div className="progress-track" role="progressbar" aria-label="Batch export progress"
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progressPercent)}>
+          <span style={{ width: `${progressPercent}%` }} />
         </div>
         <p className="export-status">{exportStore.statusMessage}</p>
       </InspectorSection>
@@ -632,6 +652,8 @@ export function ControlPane({
           <div className="export-spinner" />
           <strong>Exporting images...</strong>
           <span>{exportStore.statusMessage}</span>
+          <progress aria-label="Export progress" max={Math.max(1, exportStore.total)} value={exportStore.results.length} />
+          <span>{exportStore.results.length} / {exportStore.total} · {Math.round(progressPercent)}%</span>
           <button type="button" onClick={handleCancelExport}>
             Cancel
           </button>
@@ -639,6 +661,64 @@ export function ControlPane({
       )}
     </aside>
   );
+}
+
+const BORDER_RATIOS = ["1:1", "2:1", "1:2", "16:9", "9:16", "4:3", "3:4"];
+
+function CanvasBorderControls({ border, onChange }: {
+  border: CanvasBorder;
+  onChange: (border: CanvasBorder) => void;
+}) {
+  const ratio = `${border.ratioWidth}:${border.ratioHeight}`;
+  const [custom, setCustom] = useState(false);
+  const update = (value: Partial<CanvasBorder>) => onChange({ ...border, ...value });
+  return <>
+    <label className="border-enable">
+      <input type="checkbox" checked={border.enabled}
+        onChange={(event) => update({ enabled: event.target.checked })} />
+      Enable Border
+    </label>
+    {border.enabled && <>
+      <label>Canvas ratio
+        <select value={custom || !BORDER_RATIOS.includes(ratio) ? "custom" : ratio}
+          onChange={(event) => {
+            const selected = event.target.value;
+            setCustom(selected === "custom");
+            if (selected !== "custom") {
+              const [ratioWidth, ratioHeight] = selected.split(":").map(Number);
+              update({ ratioWidth, ratioHeight });
+            }
+          }}>
+          {BORDER_RATIOS.map((value) => <option key={value}>{value}</option>)}
+          <option value="custom">Custom</option>
+        </select>
+      </label>
+      {(custom || !BORDER_RATIOS.includes(ratio)) && (
+        <div className="coordinate-inputs">
+          {(["ratioWidth", "ratioHeight"] as const).map((key) => (
+            <label key={key}>{key === "ratioWidth" ? "Ratio width" : "Ratio height"}
+              <input type="number" min={1} max={1000} step={1} value={border[key]}
+                onChange={(event) => {
+                  const value = event.target.valueAsNumber;
+                  if (Number.isFinite(value)) update({ [key]: Math.min(1000, Math.max(1, Math.trunc(value))) });
+                }} />
+            </label>
+          ))}
+        </div>
+      )}
+      <label>Border color
+        <input type="color" value={border.color} onChange={(event) => update({ color: event.target.value })} />
+      </label>
+      <label>Image alignment
+        <select value={border.alignment} onChange={(event) => update({ alignment: event.target.value as CanvasBorder["alignment"] })}>
+          <option value="start">Left / Top</option>
+          <option value="center">Center</option>
+          <option value="end">Right / Bottom</option>
+        </select>
+      </label>
+      <div className="collision-note">Applies to all imported images at their original size.</div>
+    </>}
+  </>;
 }
 
 function isTauriRuntime(): boolean {

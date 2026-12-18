@@ -16,6 +16,7 @@ pub fn run() {
             commands::import::import_folder,
             commands::import::get_image_info,
             commands::import::get_preview_data_url,
+            commands::import::render_watermark_patches,
             commands::import::render_preview_data_url
         ])
         .run(tauri::generate_context!())

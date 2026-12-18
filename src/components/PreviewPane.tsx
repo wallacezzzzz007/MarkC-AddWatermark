@@ -5,23 +5,30 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { resolvedWatermarkSize } from "../lib/watermarkSize";
+import { watermarkCanvas, type CanvasBorder } from "../lib/watermarkCanvas";
 import { formatBytes } from "../lib/format";
-import { getPreviewDataUrl } from "../lib/ipc";
+import { getPreviewDataUrl, renderWatermarkPatches, type WatermarkPreviewPatch } from "../lib/ipc";
 import type { EditorStore } from "../stores/editorStore";
 import type { ImageAsset } from "../types/image";
 import type { WatermarkLayer } from "../types/watermark";
 
 type PreviewPaneProps = {
   asset: ImageAsset | null;
+  border: CanvasBorder;
   editor: EditorStore;
   isImporting: boolean;
 };
 
-export function PreviewPane({ asset, editor, isImporting }: PreviewPaneProps) {
+type RenderedPatch = WatermarkPreviewPatch & { anchorX: number; anchorY: number };
+type CachedPatch = { signature: string; patch: RenderedPatch | null };
+
+export function PreviewPane({ asset, editor, isImporting, border }: PreviewPaneProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const overlayRefs = useRef(new Map<string, HTMLButtonElement>());
   const dragRafRef = useRef<number | null>(null);
+  const draggingLayerRef = useRef<string | null>(null);
   const zoomFocusRef = useRef(false);
   const pendingPositionRef = useRef<{ x: number; y: number } | null>(null);
   const activeGuidesRef = useRef({ horizontal: false, vertical: false });
@@ -34,17 +41,89 @@ export function PreviewPane({ asset, editor, isImporting }: PreviewPaneProps) {
   const visibleWatermarks = editor.watermarks.filter(
     (watermark) => watermark.visible && watermark.text.trim().length > 0,
   );
+  const nativePreview = "__TAURI_INTERNALS__" in window && Boolean(asset && !asset.previewSrc);
+  const renderSignature = JSON.stringify(visibleWatermarks);
+  const [rendered, setRendered] = useState<{
+    assetId: string;
+    signature: string;
+    patches: Map<string, RenderedPatch>;
+  }>();
+  const [renderError, setRenderError] = useState<string>();
+  const patchCache = useRef(new Map<string, CachedPatch>());
+  const renderQueue = useRef(Promise.resolve());
+  const patches = rendered?.assetId === asset?.id ? rendered?.patches : undefined;
+  const updatingPreview = nativePreview && showWatermark && visibleWatermarks.length > 0
+    && (rendered?.assetId !== asset?.id || rendered?.signature !== renderSignature);
+
+  useEffect(() => {
+    setRenderError(undefined);
+    if (!asset || !nativePreview || !showWatermark) return;
+    let current = true;
+    const layers: WatermarkLayer[] = JSON.parse(renderSignature);
+    const timeout = window.setTimeout(() => {
+      renderQueue.current = renderQueue.current.then(async () => {
+        if (!current) return;
+        const cache = patchCache.current;
+        const ids = new Set(layers.map((layer) => layer.id));
+        for (const id of cache.keys()) {
+          if (!ids.has(id)) cache.delete(id);
+        }
+        const entries = layers.map((layer) => ({
+          layer,
+          signature: JSON.stringify([asset.width, asset.height, layer]),
+        }));
+        const missing = entries.filter(({ layer, signature }) => cache.get(layer.id)?.signature !== signature);
+        if (missing.length > 0) {
+          const result = await renderWatermarkPatches(
+            asset.width,
+            asset.height,
+            missing.map(({ layer }) => layer),
+          );
+          result.forEach((patch, index) => {
+            const { layer, signature } = missing[index];
+            cache.set(layer.id, {
+              signature,
+              patch: patch ? { ...patch, anchorX: layer.x, anchorY: layer.y } : null,
+            });
+          });
+        }
+        if (!current) return;
+        const patches = new Map<string, RenderedPatch>();
+        for (const { layer, signature } of entries) {
+          const cached = cache.get(layer.id);
+          if (cached?.signature === signature && cached.patch) patches.set(layer.id, cached.patch);
+        }
+        setRendered({ assetId: asset.id, signature: renderSignature, patches });
+      }).catch((error) => {
+        if (current) setRenderError(String(error));
+      });
+    }, 55);
+    return () => {
+      current = false;
+      window.clearTimeout(timeout);
+    };
+  }, [asset?.id, asset?.width, asset?.height, nativePreview, showWatermark, renderSignature]);
+
   const selectedWatermark = editor.watermark;
   const watermarkText = visibleWatermarks.map((watermark) => watermark.text.trim()).join(" ");
-  const fitPercent = asset
-    ? fitZoomPercent(asset.width, asset.height, stageSize.width, stageSize.height)
+  const canvas = asset ? watermarkCanvas(asset.width, asset.height, {
+    ...border,
+    enabled: border.enabled && showWatermark,
+  }) : null;
+  const fitPercent = canvas
+    ? fitZoomPercent(canvas.width, canvas.height, stageSize.width, stageSize.height)
     : 100;
   const zoomPercent = manualZoomPercent ?? fitPercent;
   const frameSize = asset
     ? zoomSize(asset.width, asset.height, zoomPercent)
     : { width: 0, height: 0 };
   const previewScale = asset && asset.height > 0 ? frameSize.height / asset.height : 1;
-  const canPan = frameSize.width > stageSize.width || frameSize.height > stageSize.height;
+  const canvasSize = canvas ? zoomSize(canvas.width, canvas.height, zoomPercent) : frameSize;
+  const borderLeft = Math.floor((canvas?.x ?? 0) * zoomPercent / 100);
+  const borderTop = Math.floor((canvas?.y ?? 0) * zoomPercent / 100);
+  const borderRight = Math.max(0, canvasSize.width - frameSize.width - borderLeft);
+  const borderBottom = Math.max(0, canvasSize.height - frameSize.height - borderTop);
+  const canPan = canvasSize.width > stageSize.width || canvasSize.height > stageSize.height;
 
   useEffect(() => {
     let isCurrent = true;
@@ -126,6 +205,7 @@ export function PreviewPane({ asset, editor, isImporting }: PreviewPaneProps) {
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     editor.selectWatermark(targetLayer.id);
+    draggingLayerRef.current = targetLayer.id;
 
     function updatePosition(clientX: number, clientY: number) {
       const rect = frameElement.getBoundingClientRect();
@@ -150,12 +230,15 @@ export function PreviewPane({ asset, editor, isImporting }: PreviewPaneProps) {
 
       const overlay = overlayRefs.current.get(targetLayer.id);
       if (overlay) {
-        overlay.style.left = `${rawX * 100}%`;
-        overlay.style.top = `${rawY * 100}%`;
-        overlay.style.transform = overlayTransform(
-          targetLayer.anchor,
-          targetLayer.rotationDegrees,
-        );
+        const patch = patches?.get(targetLayer.id);
+        if (nativePreview && patch && asset) {
+          overlay.style.left = `${(patch.x / asset.width + rawX - patch.anchorX) * 100}%`;
+          overlay.style.top = `${(patch.y / asset.height + rawY - patch.anchorY) * 100}%`;
+        } else {
+          overlay.style.left = `${rawX * 100}%`;
+          overlay.style.top = `${rawY * 100}%`;
+          overlay.style.transform = overlayTransform(targetLayer.anchor, targetLayer.rotationDegrees);
+        }
       }
 
       if (dragRafRef.current !== null) return;
@@ -176,6 +259,7 @@ export function PreviewPane({ asset, editor, isImporting }: PreviewPaneProps) {
         editor.setWatermarkPosition(targetLayer.id, position.x, position.y);
       }
       pendingPositionRef.current = null;
+      draggingLayerRef.current = null;
       activeGuidesRef.current = { horizontal: false, vertical: false };
       setActiveGuides(activeGuidesRef.current);
       window.removeEventListener("pointermove", handlePointerMove);
@@ -230,7 +314,7 @@ export function PreviewPane({ asset, editor, isImporting }: PreviewPaneProps) {
             type="button"
             className={!showWatermark ? "active" : ""}
             onClick={() => setShowWatermark((current) => !current)}
-            disabled={!asset || !watermarkText}
+            disabled={!asset || (!watermarkText && !border.enabled)}
           >
             Before
           </button>
@@ -240,60 +324,80 @@ export function PreviewPane({ asset, editor, isImporting }: PreviewPaneProps) {
       <div className={`preview-stage ${canPan ? "pan-enabled" : ""}`} ref={stageRef}>
         {asset && previewSrc ? (
           <div
-            className="image-frame"
-            ref={frameRef}
+            className="watermark-canvas-frame"
             style={{
-              height: `${frameSize.height}px`,
-              width: `${frameSize.width}px`,
+              width: canvasSize.width,
+              height: canvasSize.height,
+              borderColor: border.color,
+              borderWidth: `${borderTop}px ${borderRight}px ${borderBottom}px ${borderLeft}px`,
             }}
           >
-            <img
-              className="preview-image"
-              src={previewSrc}
-              alt={`Preview of ${asset.filename}`}
-            />
-            {visibleWatermarks.length > 0 && showWatermark && (
-              <button
-                className="watermark-drag-surface"
-                type="button"
-                onPointerDown={handlePointerDown}
-                title="Click or drag to place selected watermark"
+            <div
+              className="image-frame"
+              ref={frameRef}
+              style={{
+                height: `${frameSize.height}px`,
+                width: `${frameSize.width}px`,
+              }}
+            >
+              <img
+                className="preview-image"
+                src={previewSrc}
+                alt={`Preview of ${asset.filename}`}
               />
-            )}
-            {activeGuides.vertical && showWatermark && <span className="alignment-guide vertical" />}
-            {activeGuides.horizontal && showWatermark && <span className="alignment-guide horizontal" />}
-            {visibleWatermarks.length > 0 && showWatermark && visibleWatermarks.map((layer) => (
-              <button
-                className={`watermark-live-overlay ${
-                  layer.id === editor.selectedWatermarkId ? "selected" : ""
-                }`}
-                key={layer.id}
-                ref={(element) => {
-                  if (element) {
-                    overlayRefs.current.set(layer.id, element);
-                  } else {
-                    overlayRefs.current.delete(layer.id);
-                  }
-                }}
-                style={{
-                  color: layer.color,
-                  contain: layer.thicknessPercent > 0 ? "layout style" : undefined,
-                  fontFamily: fontStack(layer.fontFamily),
-                  fontSize: `${Math.max(12, layer.fontSizePx * previewScale)}px`,
-                  WebkitTextStrokeWidth: `${2 * Math.min(16, layer.fontSizePx * layer.thicknessPercent / 100) * previewScale}px`,
-                  left: `${layer.x * 100}%`,
-                  opacity: layer.opacity,
-                  top: `${layer.y * 100}%`,
-                  transform: overlayTransform(layer.anchor, layer.rotationDegrees),
-                  transformOrigin: "center",
-                }}
-                title={`Select ${layer.name}`}
-                type="button"
-                onPointerDown={(event) => handlePointerDown(event, layer)}
-              >
-                {layer.text.trim()}
-              </button>
-            ))}
+              {visibleWatermarks.length > 0 && showWatermark && (
+                <button
+                  className="watermark-drag-surface"
+                  type="button"
+                  onPointerDown={handlePointerDown}
+                  title="Click or drag to place selected watermark"
+                />
+              )}
+              {activeGuides.vertical && showWatermark && <span className="alignment-guide vertical" />}
+              {activeGuides.horizontal && showWatermark && <span className="alignment-guide horizontal" />}
+              {showWatermark && visibleWatermarks.map((layer) => {
+                const patch = patches?.get(layer.id);
+                if (nativePreview && !patch) return null;
+                const position = draggingLayerRef.current === layer.id ? pendingPositionRef.current : null;
+                return (
+                  <button
+                    className={`watermark-live-overlay ${nativePreview ? "native-watermark-overlay" : ""} ${
+                      layer.id === editor.selectedWatermarkId ? "selected" : ""
+                    }`}
+                    key={layer.id}
+                    ref={(element) => {
+                      if (element) overlayRefs.current.set(layer.id, element);
+                      else overlayRefs.current.delete(layer.id);
+                    }}
+                    style={nativePreview && patch ? {
+                      left: `${(patch.x / asset.width + (position?.x ?? layer.x) - patch.anchorX) * 100}%`,
+                      top: `${(patch.y / asset.height + (position?.y ?? layer.y) - patch.anchorY) * 100}%`,
+                      width: `${patch.width / asset.width * 100}%`,
+                      height: `${patch.height / asset.height * 100}%`,
+                    } : {
+                      color: layer.color,
+                      contain: layer.thicknessPercent > 0 ? "layout style" : undefined,
+                      fontFamily: fontStack(layer.fontFamily),
+                      fontSize: `${resolvedWatermarkSize(layer, asset.height) * previewScale}px`,
+                      WebkitTextStrokeWidth: `${2 * Math.min(16, resolvedWatermarkSize(layer, asset.height) * layer.thicknessPercent / 100) * previewScale}px`,
+                      left: `${layer.x * 100}%`,
+                      opacity: layer.opacity,
+                      top: `${layer.y * 100}%`,
+                      transform: overlayTransform(layer.anchor, layer.rotationDegrees),
+                      transformOrigin: "center",
+                    }}
+                    aria-label={`Select ${layer.name}`}
+                    title={`Select ${layer.name}`}
+                    type="button"
+                    onPointerDown={(event) => handlePointerDown(event, layer)}
+                  >
+                    {nativePreview && patch
+                      ? <img src={patch.dataUrl} alt="" draggable={false} />
+                      : layer.text.trim()}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         ) : asset ? (
           <div className="empty-preview">
@@ -315,9 +419,11 @@ export function PreviewPane({ asset, editor, isImporting }: PreviewPaneProps) {
         {asset ? (
           <>
             <span>{asset.width} x {asset.height}</span>
+            {canvas && border.enabled && showWatermark && <span>Output {canvas.width} × {canvas.height}</span>}
             <span>{asset.extension.toUpperCase()}</span>
             <span>{formatBytes(asset.byteSize)}</span>
-            <span>Source read-only</span>
+            <span>{renderError && showWatermark ? `Preview failed: ${renderError}`
+              : updatingPreview ? "Updating watermark preview…" : "Source read-only"}</span>
           </>
         ) : (
           <span>Waiting for import</span>
@@ -382,8 +488,10 @@ function centerStageOnWatermark(
 ) {
   if (!stage || !frame) return;
 
-  const targetX = frame.offsetLeft + x * frame.offsetWidth;
-  const targetY = frame.offsetTop + y * frame.offsetHeight;
+  const frameRect = frame.getBoundingClientRect();
+  const stageRect = stage.getBoundingClientRect();
+  const targetX = stage.scrollLeft + frameRect.left - stageRect.left + x * frameRect.width;
+  const targetY = stage.scrollTop + frameRect.top - stageRect.top + y * frameRect.height;
   stage.scrollTo({
     left: Math.max(0, targetX - stage.clientWidth / 2),
     top: Math.max(0, targetY - stage.clientHeight / 2),

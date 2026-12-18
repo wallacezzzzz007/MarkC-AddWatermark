@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { defaultCanvasBorder, normalizeCanvasBorder } from "../lib/watermarkCanvas";
 import { uniqueTemplateName } from "../lib/format";
 import type { OutputRules } from "../types/output";
 import type { WatermarkDraft, WatermarkLayer } from "../types/watermark";
@@ -133,7 +134,7 @@ function migrateTemplates(value: unknown): WatermarkTemplate[] {
         return {
           id: next.id,
           name: next.name,
-          outputRules: next.outputRules,
+          outputRules: { ...next.outputRules, canvasBorder: normalizeCanvasBorder(next.outputRules.canvasBorder) },
           watermarks: legacyWatermarks,
         };
       }
@@ -169,6 +170,7 @@ function migrateTemplates(value: unknown): WatermarkTemplate[] {
             thicknessPercent: 0,
             color,
             opacity,
+            fontSizeMode: "fixed",
             fontSizePx: Math.round(fontSizePercent * 14.56),
             fontSizePercent,
             rotationDegrees: 0,
@@ -186,6 +188,7 @@ function migrateTemplates(value: unknown): WatermarkTemplate[] {
           customPrefix: text,
           metadataPolicy: "clear-description",
           description: "",
+          canvasBorder: defaultCanvasBorder,
         } satisfies OutputRules,
       };
     })
@@ -202,6 +205,7 @@ function normalizeLayers(layers: WatermarkLayer[]): WatermarkLayer[] {
       ? Math.max(0, Math.min(6, layer.thicknessPercent)) : 0,
     color: layer.color ?? "#ffffff",
     opacity: typeof layer.opacity === "number" ? layer.opacity : 0.82,
+    fontSizeMode: layer.fontSizeMode === "relative" ? "relative" : "fixed",
     fontSizePx:
       typeof layer.fontSizePx === "number"
         ? layer.fontSizePx

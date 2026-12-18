@@ -10,12 +10,15 @@ export type WatermarkAnchor =
   | "bottom-right"
   | "custom";
 
+export type WatermarkSizeMode = "fixed" | "relative";
+
 export type WatermarkDraft = {
   text: string;
   fontFamily: string;
   thicknessPercent: number;
   color: string;
   opacity: number;
+  fontSizeMode: WatermarkSizeMode;
   fontSizePx: number;
   fontSizePercent: number;
   rotationDegrees: number;

@@ -28,12 +28,22 @@ pub struct WatermarkExport {
     pub opacity: f32,
     #[serde(default)]
     pub font_size_px: f32,
+    #[serde(default)]
+    pub font_size_mode: WatermarkSizeMode,
     pub font_size_percent: f32,
     #[serde(default)]
     pub rotation_degrees: f32,
     pub x: f32,
     pub y: f32,
     pub anchor: WatermarkAnchor,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum WatermarkSizeMode {
+    #[default]
+    Fixed,
+    Relative,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -112,6 +122,8 @@ pub struct OutputRules {
     pub metadata_policy: MetadataPolicy,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub canvas_border: CanvasBorder,
 }
 
 impl Default for OutputRules {
@@ -122,8 +134,39 @@ impl Default for OutputRules {
             custom_prefix: default_custom_prefix(),
             metadata_policy: MetadataPolicy::ClearDescription,
             description: String::new(),
+            canvas_border: CanvasBorder::default(),
         }
     }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CanvasBorder {
+    pub enabled: bool,
+    pub ratio_width: u32,
+    pub ratio_height: u32,
+    pub color: String,
+    pub alignment: CanvasAlignment,
+}
+
+impl Default for CanvasBorder {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            ratio_width: 2,
+            ratio_height: 1,
+            color: "#ffffff".into(),
+            alignment: CanvasAlignment::Center,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CanvasAlignment {
+    Start,
+    Center,
+    End,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -179,6 +222,7 @@ impl Default for WatermarkExport {
             color: "#ffffff".to_string(),
             opacity: 1.0,
             font_size_px: 0.0,
+            font_size_mode: WatermarkSizeMode::Fixed,
             font_size_percent: 3.2,
             rotation_degrees: 0.0,
             x: 0.5,

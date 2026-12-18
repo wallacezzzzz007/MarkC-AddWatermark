@@ -1083,9 +1083,46 @@ button {
   background: #fff;
 }
 
+.mode-selector {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+
+.mode-selector::after {
+  position: absolute;
+  top: 50%;
+  right: 11px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid #365d8c;
+  border-bottom: 2px solid #365d8c;
+  content: "";
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
 .mode-select {
-  font-size: 12px;
-  font-weight: 700;
+  appearance: none;
+  min-height: 34px;
+  max-width: 100%;
+  border: 1px solid #b8d0ec;
+  border-radius: 8px;
+  padding: 3px 26px 3px 9px;
+  background: #eaf3ff;
+  color: #22466f;
+  font-size: 19px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.mode-select:hover {
+  background: #dfedff;
+}
+
+.mode-select:focus-visible {
+  outline: 2px solid #1f6feb;
+  outline-offset: 2px;
 }
 
 .collage-fields {
@@ -1126,12 +1163,20 @@ button {
 
 .asset-sort-buttons {
   flex-direction: column;
+  gap: 2px;
 }
 
 .asset-sort-buttons button {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  place-items: center;
   border: 1px solid #d7dfe7;
   border-radius: 4px;
   background: #fff;
+  font-size: 13px;
+  line-height: 1;
 }
 
 .asset-row.insert-before {
@@ -1190,4 +1235,61 @@ button {
   position: absolute;
   pointer-events: none;
   border: 1px dashed rgba(43, 95, 159, 0.55);
+}
+
+.watermark-canvas-frame {
+  position: relative;
+  box-sizing: border-box;
+  border-style: solid;
+  flex: none;
+  overflow: hidden;
+}
+
+.inspector-section .border-enable {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sortable .asset-select {
+  grid-template-columns: 10px 42px minmax(0, 1fr);
+  gap: 7px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.asset-drag-handle {
+  width: 10px;
+  height: 18px;
+  background: radial-gradient(circle, #8a9aab 1.2px, transparent 1.5px) 0 0 / 5px 6px;
+}
+
+.asset-row.sorting {
+  opacity: 0.55;
+}
+
+.asset-row.sorting .asset-select {
+  cursor: grabbing;
+}
+
+.export-overlay progress {
+  width: 240px;
+  height: 9px;
+  margin: 0 auto;
+  accent-color: #1f6feb;
+}
+
+.native-watermark-overlay {
+  display: block;
+  transform: none;
+  line-height: 0;
+  border-radius: 0;
+}
+
+.native-watermark-overlay img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }

@@ -6,17 +6,32 @@ Use the mode selector beside the app name to switch between **Watermark** and
 
 ## Features
 
-- **Watermark** — Add multiple text layers, preview their placement, and batch
-  export with configurable file naming and description metadata.
-- **Collage** — Import images or folders, drag images to reorder them, and
-  preview a single composition. Set the number of rows, horizontal and vertical
-  gaps, and a canvas color and size. Use percentage margins or a centered
-  fixed-ratio layout area. Photos display in full by default, with an optional
-  crop-to-fill mode. Export a single JPG or PNG.
-- **Templates** — Save, rename, set a default, and delete templates. Watermark
-  and collage each have their own template library.
+- **Watermark** — Add multiple text layers, adjust their font, thickness,
+  opacity, rotation and position, and choose fixed pixel or relative percentage
+  sizing. Preview the exported watermark and batch export with configurable
+  file naming and description metadata. Optionally expand the canvas with a
+  custom-color border and target aspect ratio while keeping the original image
+  dimensions and watermark placement.
+- **Collage** — Import images or folders, drag photos to reorder, and preview a
+  composition. Set the row count, horizontal and vertical gaps, canvas size
+  and background, and a centered fixed-ratio area or percentage margins.
+  In Auto / Show Entire Image mode, photos keep their aspect ratios and gaps
+  are measured between image edges. Crop to Fill is also available.
+  Export a single JPG or PNG.
+- **Templates** — Save, rename, set a default, and delete templates. Each mode
+  has its own template library. Existing watermark templates retain fixed
+  sizing and have borders disabled by default.
 
 Both modes accept JPG and PNG images.
+
+## What's new in v1.2.1
+
+- Added watermark borders, relative sizing, and a larger mode selector.
+- Improved watermark thickness, preview accuracy, and collage drag sorting
+  and spacing.
+- Moved watermark export off the UI thread and added live progress and
+  cancellation. Optimized watermark rendering, canvas expansion, and
+  lossless PNG encoding.
 
 ## Install
 

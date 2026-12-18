@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { useEffect, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from "react";
 import { basename, formatBytes, formatSkipReason } from "../lib/format";
 import { importFiles, importFolder } from "../lib/ipc";
 import type { LibraryStore } from "../stores/libraryStore";
@@ -23,10 +23,118 @@ const IMAGE_FILTERS = [
   },
 ];
 
-const SORT_TYPE = "application/x-markc-collage-photo";
+type DropTarget = { id: string; after: boolean };
+type SortDrag = {
+  id: string;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  active: boolean;
+  target: DropTarget | null;
+};
 
 export function ImportPane({ exportResults, library, modeControl, reorder, reuseImages, thumbnails }: ImportPaneProps) {
   const [isDragOver, setDragOver] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const sortDrag = useRef<SortDrag | null>(null);
+  const scrollFrame = useRef<number | null>(null);
+  const suppressClick = useRef(false);
+  const [draggedId, setDraggedId] = useState<string>();
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+
+  useEffect(() => () => {
+    if (scrollFrame.current !== null) cancelAnimationFrame(scrollFrame.current);
+  }, []);
+
+  function updateDropTarget() {
+    const drag = sortDrag.current;
+    const list = listRef.current;
+    if (!drag?.active || !list) return;
+    const row = document.elementFromPoint(drag.x, drag.y)?.closest<HTMLElement>("[data-sort-id]");
+    let target: DropTarget | null = null;
+    if (row && list.contains(row) && row.dataset.sortId !== drag.id) {
+      const bounds = row.getBoundingClientRect();
+      target = { id: row.dataset.sortId!, after: drag.y >= bounds.top + bounds.height / 2 };
+    }
+    drag.target = target;
+    setDropTarget((previous) => previous?.id === target?.id && previous?.after === target?.after ? previous : target);
+  }
+
+  function scrollWhileDragging() {
+    const drag = sortDrag.current;
+    const list = listRef.current;
+    if (!drag?.active || !list) return;
+    const bounds = list.getBoundingClientRect();
+    if (drag.x >= bounds.left && drag.x <= bounds.right) {
+      const edge = 36;
+      const distance = drag.y < bounds.top + edge
+        ? -Math.min(edge, bounds.top + edge - drag.y)
+        : Math.max(0, Math.min(edge, drag.y - bounds.bottom + edge));
+      if (distance) {
+        list.scrollTop += distance / 3;
+        updateDropTarget();
+      }
+    }
+    scrollFrame.current = requestAnimationFrame(scrollWhileDragging);
+  }
+
+  function startSort(event: PointerEvent<HTMLDivElement>) {
+    if (!reorder || event.button !== 0 || !event.isPrimary) return;
+    suppressClick.current = false;
+    const handle = (event.target as HTMLElement).closest(".asset-select");
+    const row = handle?.closest<HTMLElement>("[data-sort-id]");
+    if (!row?.dataset.sortId) return;
+    sortDrag.current = {
+      id: row.dataset.sortId,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      x: event.clientX,
+      y: event.clientY,
+      active: false,
+      target: null,
+    };
+    (handle as HTMLElement).setPointerCapture(event.pointerId);
+  }
+
+  function moveSort(event: PointerEvent<HTMLDivElement>) {
+    const drag = sortDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    if (!drag.active) {
+      if (Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 5) return;
+      drag.active = true;
+      setDraggedId(drag.id);
+      scrollFrame.current = requestAnimationFrame(scrollWhileDragging);
+    }
+    event.preventDefault();
+    updateDropTarget();
+  }
+
+  function finishSort(event: PointerEvent<HTMLDivElement>, apply: boolean) {
+    const drag = sortDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (apply && drag.active) {
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      updateDropTarget();
+    }
+    sortDrag.current = null;
+    if (scrollFrame.current !== null) cancelAnimationFrame(scrollFrame.current);
+    scrollFrame.current = null;
+    setDraggedId(undefined);
+    setDropTarget(null);
+    if (!drag.active) return;
+    suppressClick.current = true;
+    if (apply && drag.target) {
+      library.moveAsset(drag.id, drag.target.id, drag.target.after);
+      library.setSelectedId(drag.id);
+    }
+  }
+
   const exportResultByPath = new Map(
     exportResults.map((result) => [result.sourcePath, result]),
   );
@@ -139,11 +247,11 @@ export function ImportPane({ exportResults, library, modeControl, reorder, reuse
       aria-label="Import queue"
       onDragEnter={(event) => {
         event.preventDefault();
-        if (!event.dataTransfer.types.includes(SORT_TYPE)) setDragOver(true);
+        if (event.dataTransfer.types.includes("Files")) setDragOver(true);
       }}
       onDragOver={(event) => {
         event.preventDefault();
-        if (!event.dataTransfer.types.includes(SORT_TYPE)) setDragOver(true);
+        if (event.dataTransfer.types.includes("Files")) setDragOver(true);
       }}
       onDragLeave={() => setDragOver(false)}
       onDrop={(event) => void handleBrowserDrop(event)}
@@ -181,13 +289,7 @@ export function ImportPane({ exportResults, library, modeControl, reorder, reuse
 
       {library.importError && (
         <div className="notice error" role="alert">
-          {reuseImages && (
-        <button className="icon-button" type="button" onClick={reuseImages}>
-          Use Watermark Images
-        </button>
-      )}
-
-      {library.importError}
+          {library.importError}
         </div>
       )}
 
@@ -208,13 +310,25 @@ export function ImportPane({ exportResults, library, modeControl, reorder, reuse
           <small>Drop JPG, JPEG, PNG files, or folders here. Source files stay in place.</small>
         </button>
       ) : (
-        <div className="asset-list">
+        <div className="asset-list" ref={listRef}
+          onPointerDown={startSort}
+          onPointerMove={moveSort}
+          onPointerUp={(event) => finishSort(event, true)}
+          onPointerCancel={(event) => finishSort(event, false)}
+          onLostPointerCapture={(event) => finishSort(event, false)}
+          onClickCapture={(event) => {
+            if (!suppressClick.current) return;
+            suppressClick.current = false;
+            if (event.detail > 0) event.stopPropagation();
+          }}
+        >
           {library.assets.map((asset, index) => (
             <AssetRow
               asset={asset}
               thumbnail={thumbnails?.get(asset.id)}
               order={reorder ? index + 1 : undefined}
-              onMove={reorder ? (id, after) => library.moveAsset(id, asset.id, after) : undefined}
+              dragged={draggedId === asset.id}
+              dropSide={dropTarget?.id === asset.id ? (dropTarget.after ? "after" : "before") : undefined}
               onMoveUp={reorder && index > 0
                 ? () => library.moveAsset(asset.id, library.assets[index - 1].id)
                 : undefined}
@@ -255,7 +369,8 @@ function AssetRow({
   onRemove,
   order,
   thumbnail,
-  onMove,
+  dragged,
+  dropSide,
   onMoveUp,
   onMoveDown,
 }: {
@@ -266,41 +381,19 @@ function AssetRow({
   onRemove: () => void;
   order?: number;
   thumbnail?: string;
-  onMove?: (id: string, after: boolean) => void;
+  dragged: boolean;
+  dropSide?: "before" | "after";
   onMoveUp?: () => void;
   onMoveDown?: () => void;
 }) {
-  const [dropSide, setDropSide] = useState<"before" | "after">();
   return (
     <div
-      className={`asset-row ${onMove ? "sortable" : ""} ${isSelected ? "selected" : ""} ${dropSide ? `insert-${dropSide}` : ""}`}
-      draggable={Boolean(onMove)}
-      onDragStart={(event) => {
-        if (!onMove) return;
-        event.dataTransfer.setData(SORT_TYPE, asset.id);
-        event.dataTransfer.effectAllowed = "move";
-      }}
-      onDragOver={(event) => {
-        if (!onMove || !event.dataTransfer.types.includes(SORT_TYPE)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        event.dataTransfer.dropEffect = "move";
-        const rect = event.currentTarget.getBoundingClientRect();
-        setDropSide(event.clientY > rect.top + rect.height / 2 ? "after" : "before");
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropSide(undefined);
-      }}
-      onDrop={(event) => {
-        if (!onMove || !event.dataTransfer.types.includes(SORT_TYPE)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        onMove(event.dataTransfer.getData(SORT_TYPE), dropSide === "after");
-        setDropSide(undefined);
-      }}
+      className={`asset-row ${order !== undefined ? "sortable" : ""} ${isSelected ? "selected" : ""} ${dropSide ? `insert-${dropSide}` : ""} ${dragged ? "sorting" : ""}`}
+      data-sort-id={order !== undefined ? asset.id : undefined}
       onClick={onSelect}
     >
       <button className="asset-select" type="button">
+        {order !== undefined && <span className="asset-drag-handle" aria-hidden="true" />}
         <span className="thumb">
           {thumbnail && <img src={thumbnail} draggable={false} alt="" />}
           {order !== undefined && <span className={thumbnail ? "asset-order" : undefined}>{order}</span>}
@@ -324,7 +417,7 @@ function AssetRow({
         }`}
         aria-label={exportResult ? (exportResult.success ? "Exported" : "Failed") : "Ready"}
       />
-      {onMove && (
+      {order !== undefined && (
         <span className="asset-sort-buttons">
           <button type="button" onClick={(event) => { event.stopPropagation(); onMoveUp?.(); }}
             disabled={!onMoveUp} aria-label={`Move ${asset.filename} up`}>↑</button>

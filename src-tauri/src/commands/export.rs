@@ -8,10 +8,32 @@ use crate::processing::exporter;
 use tauri::Emitter;
 
 static CANCEL_BATCH_EXPORT: AtomicBool = AtomicBool::new(false);
+static EXPORT_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+struct ExportGuard;
+
+impl Drop for ExportGuard {
+    fn drop(&mut self) {
+        EXPORT_ACTIVE.store(false, Ordering::Release);
+    }
+}
+
+fn begin_export() -> Result<ExportGuard, String> {
+    if EXPORT_ACTIVE.swap(true, Ordering::AcqRel) {
+        return Err("Another watermark export is already running".into());
+    }
+    Ok(ExportGuard)
+}
 
 #[tauri::command]
-pub fn export_selected_image(request: ExportSelectedRequest) -> Result<ExportResult, String> {
-    exporter::export_selected_image(&request)
+pub async fn export_selected_image(request: ExportSelectedRequest) -> Result<ExportResult, String> {
+    let guard = begin_export()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        exporter::export_selected_image(&request)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -20,7 +42,21 @@ pub fn cancel_batch_export() {
 }
 
 #[tauri::command]
-pub fn export_batch(
+pub async fn export_batch(
+    app: tauri::AppHandle,
+    request: BatchExportRequest,
+) -> Result<BatchExportResult, String> {
+    let guard = begin_export()?;
+    CANCEL_BATCH_EXPORT.store(false, Ordering::SeqCst);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        run_batch_export(app, request)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn run_batch_export(
     app: tauri::AppHandle,
     request: BatchExportRequest,
 ) -> Result<BatchExportResult, String> {
@@ -39,7 +75,6 @@ pub fn export_batch(
         return Err("Watermark text is required before export".to_string());
     }
 
-    CANCEL_BATCH_EXPORT.store(false, Ordering::SeqCst);
     let total = request.source_paths.len();
     let mut results = Vec::with_capacity(total);
 
@@ -47,6 +82,15 @@ pub fn export_batch(
         if CANCEL_BATCH_EXPORT.load(Ordering::SeqCst) {
             break;
         }
+        let _ = app.emit(
+            "batch_export_progress",
+            BatchExportProgressEvent {
+                completed: results.len(),
+                total,
+                current_path: Some(source_path.clone()),
+                latest: None,
+            },
+        );
         let item_request = ExportSelectedRequest {
             source_path: source_path.clone(),
             watermark: request.watermark.clone(),

@@ -96,6 +96,47 @@ export function collageLayout(
   const rowCount = Math.min(rows, count);
   const columns = Math.ceil(count / rowCount);
   const { width: areaWidth, height: areaHeight } = area;
+  const rowSizes = Array.from({ length: rowCount }, (_, row) =>
+    Math.floor(count / rowCount) + Number(row < count % rowCount),
+  );
+  const alignment = { left: 0, center: 0.5, right: 1 }[settings.align];
+
+  if (settings.fit === "contain" && settings.cellRatio === "auto") {
+    let index = 0;
+    const rowRatios = rowSizes.map((size) => {
+      const ratios = images.slice(index, index + size).map(({ width, height }) => width / height);
+      index += size;
+      return ratios;
+    });
+    const rowRatioSums = rowRatios.map((ratios) => ratios.reduce((sum, ratio) => sum + ratio, 0));
+    const rowHeight = Math.min(
+      (areaHeight - rowGap * (rowCount - 1)) / rowCount,
+      ...rowRatioSums.map((sum, row) =>
+        (areaWidth - columnGap * (rowSizes[row] - 1)) / sum,
+      ),
+    );
+    if (!Number.isFinite(rowHeight) || rowHeight < 1) {
+      throw new Error("The layout area and gaps leave too little room for the photos.");
+    }
+    const rowWidths = rowRatioSums.map((sum, row) =>
+      sum * rowHeight + columnGap * (rowSizes[row] - 1),
+    );
+    const gridWidth = Math.max(...rowWidths);
+    const gridHeight = rowHeight * rowCount + rowGap * (rowCount - 1);
+    const left = area.x + (areaWidth - gridWidth) / 2;
+    const top = area.y + (areaHeight - gridHeight) / 2;
+    return rowRatios.flatMap((ratios, row) => {
+      let x = left + (gridWidth - rowWidths[row]) * alignment;
+      const y = top + row * (rowHeight + rowGap);
+      return ratios.map((ratio) => {
+        const width = ratio * rowHeight;
+        const cell = { x, y, width, height: rowHeight };
+        x += width + columnGap;
+        return cell;
+      });
+    });
+  }
+
   let cellWidth = (areaWidth - columnGap * (columns - 1)) / columns;
   let cellHeight = (areaHeight - rowGap * (rowCount - 1)) / rowCount;
   if (ratio) {
@@ -106,38 +147,19 @@ export function collageLayout(
     throw new Error("The layout area and gaps leave too little room for the photos.");
   }
 
-  const rowSizes = Array.from({ length: rowCount }, (_, row) =>
-    Math.floor(count / rowCount) + Number(row < count % rowCount),
-  );
-  let imageIndex = 0;
-  const rowHeights = rowSizes.map((size) => {
-    const rowImages = images.slice(imageIndex, imageIndex + size);
-    imageIndex += size;
-    if (settings.fit !== "contain" || ratio) return cellHeight;
-    return Math.max(...rowImages.map(({ width, height }) =>
-      Math.min(cellHeight, cellWidth * height / width),
-    ));
-  });
   const gridWidth = columns * cellWidth + (columns - 1) * columnGap;
-  const gridHeight = rowHeights.reduce((total, height) => total + height, 0) + (rowCount - 1) * rowGap;
+  const gridHeight = rowCount * cellHeight + (rowCount - 1) * rowGap;
   const x = area.x + (areaWidth - gridWidth) / 2;
-  let y = area.y + (areaHeight - gridHeight) / 2;
-  const alignment = { left: 0, center: 0.5, right: 1 }[settings.align];
-  const cells: Cell[] = [];
-  rowSizes.forEach((photos, row) => {
-    const height = rowHeights[row];
+  const y = area.y + (areaHeight - gridHeight) / 2;
+  return rowSizes.flatMap((photos, row) => {
     const offset = (columns - photos) * (cellWidth + columnGap) * alignment;
-    for (let column = 0; column < photos; column++) {
-      cells.push({
-        x: x + offset + column * (cellWidth + columnGap),
-        y,
-        width: cellWidth,
-        height,
-      });
-    }
-    y += height + rowGap;
+    return Array.from({ length: photos }, (_, column) => ({
+      x: x + offset + column * (cellWidth + columnGap),
+      y: y + row * (cellHeight + rowGap),
+      width: cellWidth,
+      height: cellHeight,
+    }));
   });
-  return cells;
 }
 
 export function imagePlacement(image: HTMLImageElement, cell: Cell, fit: CollageSettings["fit"]) {

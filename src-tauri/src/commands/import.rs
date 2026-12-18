@@ -11,7 +11,7 @@ use crate::processing::exporter::load_source_image;
 use crate::processing::image_info::{
     collect_folder_images, is_supported_extension, read_image_asset, skip,
 };
-use crate::processing::renderer::render_text_watermark;
+use crate::processing::renderer::{render_text_watermark, render_watermark_patch};
 
 #[tauri::command]
 pub fn import_files(paths: Vec<String>) -> ImportResult {
@@ -35,7 +35,13 @@ pub fn get_image_info(path: String) -> Result<crate::domain::image_asset::ImageA
 }
 
 #[tauri::command]
-pub fn get_preview_data_url(path: String) -> Result<String, String> {
+pub async fn get_preview_data_url(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || read_preview_data_url(path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn read_preview_data_url(path: String) -> Result<String, String> {
     let path = PathBuf::from(path);
     if !path.is_file() {
         return Err("Preview source is not a readable file".to_string());
@@ -74,6 +80,53 @@ pub fn render_preview_data_url(path: String, watermark: WatermarkExport) -> Resu
         .map_err(|err| format!("Could not encode preview image: {err}"))?;
 
     Ok(format!("data:image/png;base64,{}", encode_base64(&bytes)))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewWatermarkPatch {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    data_url: String,
+}
+
+#[tauri::command]
+pub async fn render_watermark_patches(
+    image_width: u32,
+    image_height: u32,
+    watermarks: Vec<WatermarkExport>,
+) -> Result<Vec<Option<PreviewWatermarkPatch>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        watermarks
+            .iter()
+            .map(|watermark| {
+                let Some(patch) = render_watermark_patch(image_width, image_height, watermark)?
+                else {
+                    return Ok(None);
+                };
+                let mut bytes = Vec::new();
+                PngEncoder::new(&mut bytes)
+                    .write_image(
+                        patch.image.as_raw(),
+                        patch.image.width(),
+                        patch.image.height(),
+                        ColorType::Rgba8.into(),
+                    )
+                    .map_err(|error| format!("Could not encode watermark preview: {error}"))?;
+                Ok(Some(PreviewWatermarkPatch {
+                    x: patch.x,
+                    y: patch.y,
+                    width: patch.image.width(),
+                    height: patch.image.height(),
+                    data_url: format!("data:image/png;base64,{}", encode_base64(&bytes)),
+                }))
+            })
+            .collect::<Result<Vec<_>, String>>()
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn import_paths(paths: Vec<PathBuf>) -> ImportResult {

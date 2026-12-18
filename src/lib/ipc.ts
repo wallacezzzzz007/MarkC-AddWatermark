@@ -6,7 +6,7 @@ import type {
   ExportSelectedRequest,
 } from "../types/export";
 import type { ImageAsset, ImportResult } from "../types/image";
-import type { WatermarkDraft } from "../types/watermark";
+import type { WatermarkDraft, WatermarkLayer } from "../types/watermark";
 
 export function importFiles(paths: string[]): Promise<ImportResult> {
   return invoke<ImportResult>("import_files", { paths });
@@ -32,6 +32,22 @@ export function renderPreviewDataUrl(
   watermark: WatermarkDraft,
 ): Promise<string> {
   return invoke<string>("render_preview_data_url", { path, watermark });
+}
+
+export type WatermarkPreviewPatch = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dataUrl: string;
+};
+
+export function renderWatermarkPatches(
+  imageWidth: number,
+  imageHeight: number,
+  watermarks: WatermarkLayer[],
+): Promise<(WatermarkPreviewPatch | null)[]> {
+  return invoke("render_watermark_patches", { imageWidth, imageHeight, watermarks });
 }
 
 export function exportSelectedImage(

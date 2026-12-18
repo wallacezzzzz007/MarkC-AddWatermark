@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import type { WatermarkAnchor, WatermarkDraft, WatermarkLayer } from "../types/watermark";
+import { resolvedWatermarkSize } from "../lib/watermarkSize";
+import type { WatermarkAnchor, WatermarkDraft, WatermarkLayer, WatermarkSizeMode } from "../types/watermark";
 
 const ANCHOR_POSITIONS: Record<WatermarkAnchor, Pick<WatermarkDraft, "x" | "y">> = {
   "top-left": { x: 0, y: 0 },
@@ -20,6 +21,7 @@ const DEFAULT_WATERMARK: WatermarkDraft = {
   thicknessPercent: 0,
   color: "#ffffff",
   opacity: 0.82,
+  fontSizeMode: "relative",
   fontSizePx: 47,
   fontSizePercent: 3.2,
   rotationDegrees: 0,
@@ -43,6 +45,7 @@ export type EditorStore = {
   setThicknessPercent: (thicknessPercent: number) => void;
   setColor: (color: string) => void;
   setOpacity: (opacity: number) => void;
+  setFontSizeMode: (mode: WatermarkSizeMode, imageHeight: number) => void;
   setFontSizePx: (fontSizePx: number, imageHeight?: number) => void;
   setFontSizePercent: (fontSizePercent: number) => void;
   setRotationDegrees: (rotationDegrees: number) => void;
@@ -141,23 +144,32 @@ export function useEditorStore(): EditorStore {
     setColor: (color) => updateSelected((current) => ({ ...current, color })),
     setOpacity: (opacity) =>
       updateSelected((current) => ({ ...current, opacity: clamp(opacity, 0, 1) })),
+    setFontSizeMode: (mode, imageHeight) =>
+      updateSelected((current) => {
+        if (current.fontSizeMode === mode) return current;
+        const size = resolvedWatermarkSize(current, imageHeight);
+        return {
+          ...current,
+          fontSizeMode: mode,
+          fontSizePx: mode === "fixed" ? Math.max(8, Math.round(size)) : size,
+          fontSizePercent: size / imageHeight * 100,
+        };
+      }),
     setFontSizePx: (fontSizePx, imageHeight) =>
       updateSelected((current) => {
-        const nextPx = Math.round(clamp(fontSizePx, 8, 512));
+        if (!Number.isFinite(fontSizePx)) return current;
+        const nextPx = Math.round(clamp(fontSizePx, 8, Math.max(512, imageHeight ?? 0, current.fontSizePx)));
         return {
           ...current,
           fontSizePx: nextPx,
-          fontSizePercent:
-            imageHeight && imageHeight > 0
-              ? clamp((nextPx / imageHeight) * 100, 0.1, 50)
-              : current.fontSizePercent,
+          fontSizePercent: imageHeight ? (nextPx / imageHeight) * 100 : current.fontSizePercent,
         };
       }),
     setFontSizePercent: (fontSizePercent) =>
-      updateSelected((current) => ({
+      updateSelected((current) => Number.isFinite(fontSizePercent) ? ({
         ...current,
-        fontSizePercent: clamp(fontSizePercent, 1, 10),
-      })),
+        fontSizePercent: clamp(fontSizePercent, 0.01, 100),
+      }) : current),
     setRotationDegrees: (rotationDegrees) =>
       updateSelected((current) => ({
         ...current,
@@ -213,6 +225,7 @@ function normalizeLayers(layers: WatermarkLayer[]): WatermarkLayer[] {
   return normalized.map((layer, index) => ({
     ...DEFAULT_WATERMARK,
     ...layer,
+    fontSizeMode: layer.fontSizeMode === "relative" ? "relative" : "fixed",
     id: layer.id || crypto.randomUUID(),
     name: layer.name?.trim() || `Watermark ${index + 1}`,
     visible: layer.visible ?? true,

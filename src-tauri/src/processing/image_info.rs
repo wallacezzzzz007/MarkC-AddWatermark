@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use image::{metadata::Orientation, ImageDecoder, ImageReader};
+
 use crate::domain::image_asset::{ImageAsset, ImageStatus, ImportSkipReason, SkippedImport};
 
 const SUPPORTED_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png"];
@@ -40,13 +42,33 @@ pub fn read_image_asset(path: &Path) -> Result<ImageAsset, SkippedImport> {
         )
     })?;
 
-    let (width, height) = image::image_dimensions(path).map_err(|err| {
-        skip(
-            path,
-            ImportSkipReason::CorruptImage,
-            &format!("Could not read image dimensions: {err}"),
-        )
-    })?;
+    let mut decoder = ImageReader::open(path)
+        .and_then(|reader| reader.with_guessed_format())
+        .map_err(|err| {
+            skip(
+                path,
+                ImportSkipReason::CorruptImage,
+                &format!("Could not open image: {err}"),
+            )
+        })?
+        .into_decoder()
+        .map_err(|err| {
+            skip(
+                path,
+                ImportSkipReason::CorruptImage,
+                &format!("Could not read image dimensions: {err}"),
+            )
+        })?;
+    let (mut width, mut height) = decoder.dimensions();
+    if matches!(
+        decoder.orientation(),
+        Ok(Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH)
+    ) {
+        std::mem::swap(&mut width, &mut height);
+    }
 
     let filename = path
         .file_name()

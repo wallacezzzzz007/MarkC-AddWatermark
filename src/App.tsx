@@ -63,11 +63,11 @@ function App() {
   }, []);
 
   const modeControl = (
-    <select className="mode-select" aria-label="Editing mode" value={mode}
+    <span className="mode-selector"><select className="mode-select" aria-label="Editing mode" value={mode}
       onChange={(event) => setMode(event.target.value === "collage" ? "collage" : "watermark")}>
       <option value="watermark">Watermark</option>
       <option value="collage">Collage</option>
-    </select>
+    </select></span>
   );
 
   return (
@@ -76,7 +76,7 @@ function App() {
         {mode === "watermark" && (
           <ImportPane exportResults={exportStore.results} library={library} modeControl={modeControl} />
         )}
-        <PreviewPane asset={library.selectedAsset} editor={editor} isImporting={library.isImporting} />
+        <PreviewPane border={exportStore.outputRules.canvasBorder} asset={library.selectedAsset} editor={editor} isImporting={library.isImporting} />
         <ControlPane editor={editor} exportStore={exportStore} library={library} templateStore={templateStore} />
       </div>
       <CollageWorkspace active={mode === "collage"} modeControl={modeControl} watermarkImages={library.assets} />
