@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub struct ExportSelectedRequest {
     pub source_path: String,
     #[serde(default)]
+    pub mode: ExportMode,
+    #[serde(default)]
     pub watermark: Option<WatermarkExport>,
     #[serde(default)]
     pub watermarks: Vec<WatermarkExport>,
@@ -12,6 +14,30 @@ pub struct ExportSelectedRequest {
     pub output_rules: OutputRules,
     #[serde(default = "default_index")]
     pub index: usize,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ExportMode {
+    #[default]
+    Watermark,
+    Border,
+}
+
+impl ExportMode {
+    pub fn file_label(self) -> &'static str {
+        match self {
+            Self::Watermark => "watermark",
+            Self::Border => "border",
+        }
+    }
+
+    pub fn default_folder(self) -> &'static str {
+        match self {
+            Self::Watermark => "Watermark export",
+            Self::Border => "Border export",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -75,6 +101,8 @@ pub struct ExportResult {
 pub struct BatchExportRequest {
     pub source_paths: Vec<String>,
     #[serde(default)]
+    pub mode: ExportMode,
+    #[serde(default)]
     pub watermark: Option<WatermarkExport>,
     #[serde(default)]
     pub watermarks: Vec<WatermarkExport>,
@@ -92,6 +120,7 @@ pub struct BatchExportResult {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchExportProgressEvent {
+    pub mode: ExportMode,
     pub completed: usize,
     pub total: usize,
     pub current_path: Option<String>,

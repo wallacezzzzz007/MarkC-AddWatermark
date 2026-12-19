@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { basename } from "../lib/format";
-import type { BatchExportItemResult, BatchExportProgress } from "../types/export";
+import type { BatchExportItemResult, BatchExportProgress, ExportMode } from "../types/export";
 import { defaultCanvasBorder, normalizeCanvasBorder, type CanvasBorder } from "../lib/watermarkCanvas";
 import type { NamingRule, OutputRules } from "../types/output";
 
@@ -27,27 +27,52 @@ export type ExportStore = {
   clearResults: () => void;
 };
 
-const DEFAULT_OUTPUT_RULES: OutputRules = {
-  outputFolder: null,
-  namingRule: "name-watermark",
-  customPrefix: "watermark",
-  metadataPolicy: "clear-description",
-  description: "",
-  canvasBorder: defaultCanvasBorder,
-};
-const STORAGE_KEY = "watermark.outputRules.v1";
+export const WATERMARK_OUTPUT_KEY = "watermark.outputRules.v1";
+const BORDER_OUTPUT_KEY = "border.outputRules.v1";
 
-export function useExportStore(): ExportStore {
-  const [outputRules, setOutputRules] = useState<OutputRules>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return DEFAULT_OUTPUT_RULES;
-      const saved = JSON.parse(raw);
-      return { ...DEFAULT_OUTPUT_RULES, ...saved, canvasBorder: normalizeCanvasBorder(saved?.canvasBorder) };
-    } catch {
-      return DEFAULT_OUTPUT_RULES;
-    }
+export function normalizeOutputRules(mode: ExportMode, saved?: Partial<OutputRules>): OutputRules {
+  return {
+    outputFolder: null,
+    namingRule: "name-watermark",
+    metadataPolicy: "clear-description",
+    description: "",
+    ...saved,
+    customPrefix: saved?.customPrefix ?? mode,
+    canvasBorder: {
+      ...(mode === "border" ? normalizeCanvasBorder(saved?.canvasBorder) : defaultCanvasBorder),
+      enabled: mode === "border",
+    },
+  };
+}
+
+export function migrateBorderOutputRules(saved: Partial<OutputRules>): OutputRules {
+  return normalizeOutputRules("border", {
+    ...saved,
+    customPrefix: saved.namingRule === "custom-prefix-index" ? saved.customPrefix : "border",
   });
+}
+
+export function useExportStore(mode: ExportMode = "watermark", initialRules?: OutputRules): ExportStore {
+  const storageKey = mode === "border" ? BORDER_OUTPUT_KEY : WATERMARK_OUTPUT_KEY;
+  const [outputRules, setOutputRules] = useState<OutputRules>(() => {
+    if (initialRules) return normalizeOutputRules(mode, initialRules);
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) return normalizeOutputRules(mode, JSON.parse(raw));
+      if (mode === "border") {
+        const legacy = JSON.parse(localStorage.getItem(WATERMARK_OUTPUT_KEY) ?? "null");
+        if (legacy?.canvasBorder?.enabled) return migrateBorderOutputRules(legacy);
+      }
+    } catch {
+      // Fall back to the workspace defaults.
+    }
+    return normalizeOutputRules(mode);
+  });
+
+  useEffect(() => {
+    localStorage.setItem(storageKey, JSON.stringify(outputRules));
+  }, [storageKey, outputRules]);
+
   const [isExporting, setExporting] = useState(false);
   const [total, setTotal] = useState(0);
   const exporting = useRef(false);
@@ -70,21 +95,18 @@ export function useExportStore(): ExportStore {
     statusMessage,
     total,
     setOutputFolder: (outputFolder) =>
-      setOutputRules((current) => persistOutputRules({ ...current, outputFolder })),
+      setOutputRules((current) => ({ ...current, outputFolder })),
     setNamingRule: (namingRule) =>
-      setOutputRules((current) => persistOutputRules({ ...current, namingRule })),
+      setOutputRules((current) => ({ ...current, namingRule })),
     setCustomPrefix: (customPrefix) =>
-      setOutputRules((current) => persistOutputRules({ ...current, customPrefix })),
+      setOutputRules((current) => ({ ...current, customPrefix })),
     setMetadataPolicy: (metadataPolicy) =>
-      setOutputRules((current) => persistOutputRules({ ...current, metadataPolicy })),
+      setOutputRules((current) => ({ ...current, metadataPolicy })),
     setDescription: (description) =>
-      setOutputRules((current) => persistOutputRules({ ...current, description })),
+      setOutputRules((current) => ({ ...current, description })),
     setCanvasBorder: (canvasBorder) =>
-      setOutputRules((current) => persistOutputRules({ ...current, canvasBorder })),
-    applyOutputRules: (outputRules) => setOutputRules(persistOutputRules({
-      ...outputRules,
-      canvasBorder: normalizeCanvasBorder(outputRules.canvasBorder),
-    })),
+      setOutputRules((current) => normalizeOutputRules(mode, { ...current, canvasBorder })),
+    applyOutputRules: (outputRules) => setOutputRules(normalizeOutputRules(mode, outputRules)),
     startExport: (total) => {
       exporting.current = true;
       cancelling.current = false;
@@ -111,7 +133,7 @@ export function useExportStore(): ExportStore {
       setStatusMessage("Cancelling after the current image...");
     },
     recordProgress: (progress) => {
-      if (!exporting.current) return;
+      if (!exporting.current || progress.mode !== mode) return;
       const { latest, completed, total, currentPath } = progress;
       if (latest) {
         setResults((current) => [...current.filter((item) => item.sourcePath !== latest.sourcePath), latest]);
@@ -128,9 +150,4 @@ export function useExportStore(): ExportStore {
       setStatusMessage("Ready to export imported images");
     },
   };
-}
-
-function persistOutputRules(outputRules: OutputRules): OutputRules {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(outputRules));
-  return outputRules;
 }

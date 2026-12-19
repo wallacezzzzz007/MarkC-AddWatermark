@@ -1,7 +1,10 @@
 import type { WatermarkDraft, WatermarkLayer } from "./watermark";
 import type { OutputRules } from "./output";
 
+export type ExportMode = "watermark" | "border";
+
 export type ExportSelectedRequest = {
+  mode?: ExportMode;
   sourcePath: string;
   watermark?: WatermarkDraft;
   watermarks?: WatermarkLayer[];
@@ -17,6 +20,7 @@ export type ExportResult = {
 };
 
 export type BatchExportRequest = {
+  mode?: ExportMode;
   sourcePaths: string[];
   watermark?: WatermarkDraft;
   watermarks: WatermarkLayer[];
@@ -39,6 +43,7 @@ export type BatchExportResult = {
 };
 
 export type BatchExportProgress = {
+  mode: ExportMode;
   completed: number;
   total: number;
   currentPath?: string;

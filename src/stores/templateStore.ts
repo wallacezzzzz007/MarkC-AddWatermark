@@ -26,13 +26,13 @@ export type TemplateStore = {
   selectTemplate: (id: string | null) => void;
 };
 
-const STORAGE_KEY = "watermark.templates.v1";
-const DEFAULT_TEMPLATE_KEY = "watermark.defaultTemplateId.v1";
+export const WATERMARK_TEMPLATE_KEY = "watermark.templates.v1";
+export const WATERMARK_DEFAULT_TEMPLATE_KEY = "watermark.defaultTemplateId.v1";
 
 export function useTemplateStore(): TemplateStore {
   const [templates, setTemplates] = useState<WatermarkTemplate[]>(() => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(WATERMARK_TEMPLATE_KEY);
       return raw ? migrateTemplates(JSON.parse(raw)) : [];
     } catch {
       return [];
@@ -40,11 +40,11 @@ export function useTemplateStore(): TemplateStore {
   });
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
   const [defaultTemplateId, setDefaultTemplateId] = useState<string | null>(() =>
-    localStorage.getItem(DEFAULT_TEMPLATE_KEY),
+    localStorage.getItem(WATERMARK_DEFAULT_TEMPLATE_KEY),
   );
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(templates));
+    localStorage.setItem(WATERMARK_TEMPLATE_KEY, JSON.stringify(templates));
   }, [templates]);
 
   useEffect(() => {
@@ -53,9 +53,9 @@ export function useTemplateStore(): TemplateStore {
       return;
     }
     if (defaultTemplateId) {
-      localStorage.setItem(DEFAULT_TEMPLATE_KEY, defaultTemplateId);
+      localStorage.setItem(WATERMARK_DEFAULT_TEMPLATE_KEY, defaultTemplateId);
     } else {
-      localStorage.removeItem(DEFAULT_TEMPLATE_KEY);
+      localStorage.removeItem(WATERMARK_DEFAULT_TEMPLATE_KEY);
     }
   }, [defaultTemplateId, templates]);
 

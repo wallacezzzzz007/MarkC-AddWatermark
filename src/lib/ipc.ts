@@ -12,11 +12,8 @@ export function importFiles(paths: string[]): Promise<ImportResult> {
   return invoke<ImportResult>("import_files", { paths });
 }
 
-export function importFolder(
-  path: string,
-  recursive = false,
-): Promise<ImportResult> {
-  return invoke<ImportResult>("import_folder", { path, recursive });
+export function importFolder(path: string): Promise<ImportResult> {
+  return invoke<ImportResult>("import_folder", { path });
 }
 
 export function getImageInfo(path: string): Promise<ImageAsset> {

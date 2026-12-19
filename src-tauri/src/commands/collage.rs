@@ -15,11 +15,14 @@ struct CollageDestination {
 }
 
 #[tauri::command]
-pub fn save_collage(request: Request<'_>) -> Result<PathBuf, String> {
+pub async fn save_collage(request: Request<'_>) -> Result<PathBuf, String> {
     let InvokeBody::Raw(payload) = request.body() else {
         return Err("Expected a binary collage payload.".into());
     };
-    write_collage(payload)
+    let payload = payload.clone();
+    tauri::async_runtime::spawn_blocking(move || write_collage(&payload))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 fn write_collage(payload: &[u8]) -> Result<PathBuf, String> {

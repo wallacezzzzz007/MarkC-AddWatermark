@@ -16,7 +16,7 @@ import type { WatermarkLayer } from "../types/watermark";
 type PreviewPaneProps = {
   asset: ImageAsset | null;
   border: CanvasBorder;
-  editor: EditorStore;
+  editor?: EditorStore;
   isImporting: boolean;
 };
 
@@ -38,10 +38,10 @@ export function PreviewPane({ asset, editor, isImporting, border }: PreviewPaneP
   const [activeGuides, setActiveGuides] = useState({ horizontal: false, vertical: false });
   const [manualZoomPercent, setManualZoomPercent] = useState<number | null>(null);
   const [showWatermark, setShowWatermark] = useState(true);
-  const visibleWatermarks = editor.watermarks.filter(
+  const visibleWatermarks = (editor?.watermarks ?? []).filter(
     (watermark) => watermark.visible && watermark.text.trim().length > 0,
   );
-  const nativePreview = "__TAURI_INTERNALS__" in window && Boolean(asset && !asset.previewSrc);
+  const nativePreview = "__TAURI_INTERNALS__" in window && Boolean(editor && asset && !asset.previewSrc);
   const renderSignature = JSON.stringify(visibleWatermarks);
   const [rendered, setRendered] = useState<{
     assetId: string;
@@ -104,7 +104,7 @@ export function PreviewPane({ asset, editor, isImporting, border }: PreviewPaneP
     };
   }, [asset?.id, asset?.width, asset?.height, nativePreview, showWatermark, renderSignature]);
 
-  const selectedWatermark = editor.watermark;
+  const selectedWatermark = editor?.watermark;
   const watermarkText = visibleWatermarks.map((watermark) => watermark.text.trim()).join(" ");
   const canvas = asset ? watermarkCanvas(asset.width, asset.height, {
     ...border,
@@ -165,8 +165,8 @@ export function PreviewPane({ asset, editor, isImporting, border }: PreviewPaneP
   useLayoutEffect(() => {
     if (!zoomFocusRef.current) return;
     zoomFocusRef.current = false;
-    centerStageOnWatermark(stageRef.current, frameRef.current, selectedWatermark.x, selectedWatermark.y);
-  }, [frameSize.height, frameSize.width, selectedWatermark.x, selectedWatermark.y]);
+    centerStageOnWatermark(stageRef.current, frameRef.current, selectedWatermark?.x ?? 0.5, selectedWatermark?.y ?? 0.5);
+  }, [frameSize.height, frameSize.width, selectedWatermark?.x, selectedWatermark?.y]);
 
   useEffect(() => {
     return () => {
@@ -196,16 +196,18 @@ export function PreviewPane({ asset, editor, isImporting, border }: PreviewPaneP
 
   function handlePointerDown(
     event: ReactPointerEvent<HTMLButtonElement>,
-    targetLayer: WatermarkLayer = selectedWatermark,
+    targetLayer: WatermarkLayer | undefined = selectedWatermark,
   ) {
     const activeFrame = frameRef.current;
-    if (!activeFrame) return;
+    if (!activeFrame || !editor || !targetLayer) return;
     const frameElement = activeFrame;
+    const currentEditor = editor;
+    const activeLayer = targetLayer;
 
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    editor.selectWatermark(targetLayer.id);
-    draggingLayerRef.current = targetLayer.id;
+    currentEditor.selectWatermark(activeLayer.id);
+    draggingLayerRef.current = activeLayer.id;
 
     function updatePosition(clientX: number, clientY: number) {
       const rect = frameElement.getBoundingClientRect();
@@ -228,16 +230,16 @@ export function PreviewPane({ asset, editor, isImporting, border }: PreviewPaneP
         y: rawY,
       };
 
-      const overlay = overlayRefs.current.get(targetLayer.id);
+      const overlay = overlayRefs.current.get(activeLayer.id);
       if (overlay) {
-        const patch = patches?.get(targetLayer.id);
+        const patch = patches?.get(activeLayer.id);
         if (nativePreview && patch && asset) {
           overlay.style.left = `${(patch.x / asset.width + rawX - patch.anchorX) * 100}%`;
           overlay.style.top = `${(patch.y / asset.height + rawY - patch.anchorY) * 100}%`;
         } else {
           overlay.style.left = `${rawX * 100}%`;
           overlay.style.top = `${rawY * 100}%`;
-          overlay.style.transform = overlayTransform(targetLayer.anchor, targetLayer.rotationDegrees);
+          overlay.style.transform = overlayTransform(activeLayer.anchor, activeLayer.rotationDegrees);
         }
       }
 
@@ -256,7 +258,7 @@ export function PreviewPane({ asset, editor, isImporting, border }: PreviewPaneP
     function handlePointerUp() {
       const position = pendingPositionRef.current;
       if (position) {
-        editor.setWatermarkPosition(targetLayer.id, position.x, position.y);
+        currentEditor.setWatermarkPosition(activeLayer.id, position.x, position.y);
       }
       pendingPositionRef.current = null;
       draggingLayerRef.current = null;
@@ -362,7 +364,7 @@ export function PreviewPane({ asset, editor, isImporting, border }: PreviewPaneP
                 return (
                   <button
                     className={`watermark-live-overlay ${nativePreview ? "native-watermark-overlay" : ""} ${
-                      layer.id === editor.selectedWatermarkId ? "selected" : ""
+                      layer.id === editor?.selectedWatermarkId ? "selected" : ""
                     }`}
                     key={layer.id}
                     ref={(element) => {

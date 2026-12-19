@@ -1,17 +1,18 @@
 # MarkC
 
-MarkC is a macOS desktop app for batch watermarking and creating photo collages.
-Use the mode selector beside the app name to switch between **Watermark** and
-**Collage**.
+MarkC is a macOS desktop app for batch watermarking, photo collages, and
+adding image borders. Use the mode selector beside the app name to switch
+between **Watermark**, **Collage**, and **Border**.
 
 ## Features
 
 - **Watermark** — Add multiple text layers, adjust their font, thickness,
   opacity, rotation and position, and choose fixed pixel or relative percentage
   sizing. Preview the exported watermark and batch export with configurable
-  file naming and description metadata. Optionally expand the canvas with a
-  custom-color border and target aspect ratio while keeping the original image
-  dimensions and watermark placement.
+  file naming and description metadata.
+- **Border** — Expand the canvas to a target aspect ratio with a custom-color
+  border and image alignment. Preview and batch export images at their original
+  dimensions within the expanded canvas.
 - **Collage** — Import images or folders, drag photos to reorder, and preview a
   composition. Set the row count, horizontal and vertical gaps, canvas size
   and background, and a centered fixed-ratio area or percentage margins.
@@ -19,19 +20,23 @@ Use the mode selector beside the app name to switch between **Watermark** and
   are measured between image edges. Crop to Fill is also available.
   Export a single JPG or PNG.
 - **Templates** — Save, rename, set a default, and delete templates. Each mode
-  has its own template library. Existing watermark templates retain fixed
-  sizing and have borders disabled by default.
+  has its own template library. Existing watermark templates retain their sizing
+  and styling. Saved templates with enabled borders are copied into the Border
+  template library on first use.
 
-Both modes accept JPG and PNG images.
+All three modes accept JPG and PNG images. Folder imports and folder drops
+include only files directly inside the selected folder.
 
-## What's new in v1.2.1
+## What's new in v1.3.0
 
-- Added watermark borders, relative sizing, and a larger mode selector.
-- Improved watermark thickness, preview accuracy, and collage drag sorting
-  and spacing.
-- Moved watermark export off the UI thread and added live progress and
-  cancellation. Optimized watermark rendering, canvas expansion, and
-  lossless PNG encoding.
+- Added a dedicated Border mode with its own templates, live preview, and batch
+  export. Existing templates with enabled borders are available in Border.
+- Expanded the watermark size slider to 50% of the original image height and
+  improved font caching and preview rendering responsiveness.
+- Improved image encoding and file writing, and moved collage file writing
+  off the UI thread.
+- Unified collage export success and error messages with the other modes.
+- Folder imports and drag-and-drop now skip subfolders in all three modes.
 
 ## Install
 
@@ -41,7 +46,7 @@ Applications. Choose `x64` for Intel or `aarch64` for Apple Silicon (M series).
 ## Update MarkC
 
 Quit MarkC, download the newer DMG for your Mac, and replace MarkC in
-Applications. Saved Watermark and Collage templates, including their default
+Applications. Saved Watermark, Collage, and Border templates, including their default
 selections, are stored locally and carry over when updating on the same Mac
 under the same user account.
 

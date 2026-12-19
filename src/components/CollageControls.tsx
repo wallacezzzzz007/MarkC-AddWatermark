@@ -17,7 +17,7 @@ export function CollageControls({
   canExport: boolean;
   exporting: boolean;
   onExport: () => void;
-  message: string;
+  message: { type: "success" | "error"; text: string } | null;
   initialTemplates: CollageTemplates;
 }) {
   const [library, setLibrary] = useState(initialTemplates);
@@ -224,8 +224,8 @@ export function CollageControls({
         </label>
         <button className="export-button collage-export" type="button" disabled={!canExport || exporting || Boolean(ratioError)}
           onClick={onExport}>{exporting ? "Exporting…" : `Export Collage · ${settings.width} × ${settings.height}`}</button>
-        {message && <p className="collage-message" role="status">{message}</p>}
       </Section>
+      {message && <div className={`export-toast ${message.type}`} role="status">{message.text}</div>}
     </aside>
   );
 }

@@ -47,7 +47,7 @@ export function CollageWorkspace({ active, modeControl, watermarkImages }: {
   const [filename, setFilename] = useState("Collage");
   const [exporting, setExporting] = useState(false);
   const exportLock = useRef(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const stage = useRef<HTMLDivElement>(null);
@@ -137,11 +137,13 @@ export function CollageWorkspace({ active, modeControl, watermarkImages }: {
     if (!ready || layoutError || exportLock.current) return;
     exportLock.current = true;
     setExporting(true);
-    setMessage("");
+    setMessage(null);
     const output = document.createElement("canvas");
     try {
       const destination = folder || await chooseFolder();
       if (!destination) return;
+      // Give the exporting state a chance to paint before full-resolution drawing.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       paintCollage(output, settings, cells, photos, 1);
       const mime = `image/${settings.format}`;
       const blob = await new Promise<Blob>((resolve, reject) => {
@@ -156,10 +158,10 @@ export function CollageWorkspace({ active, modeControl, watermarkImages }: {
       const data = new Uint8Array(header.length + blob.size);
       data.set(header);
       data.set(new Uint8Array(await blob.arrayBuffer()), header.length);
-      const path = await invoke<string>("save_collage", data);
-      setMessage(`Saved to ${path}`);
+      await invoke<string>("save_collage", data);
+      setMessage({ type: "success", text: "Export complete: 1 succeeded, 0 failed." });
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage({ type: "error", text: `Export failed: ${error instanceof Error ? error.message : String(error)}` });
     } finally {
       output.width = output.height = 1;
       exportLock.current = false;
@@ -255,7 +257,7 @@ export function CollageWorkspace({ active, modeControl, watermarkImages }: {
         </main>
       </>}
       <CollageControls initialTemplates={initialTemplates} settings={settings} onSettings={setSettings} count={assets.length}
-        folder={folder} onFolder={() => void chooseFolder().catch((error) => setMessage(String(error)))}
+        folder={folder} onFolder={() => void chooseFolder().catch((error) => setMessage({ type: "error", text: String(error) }))}
         filename={filename} onFilename={setFilename}
         canExport={ready && !layoutError && Boolean(filename.trim())}
         exporting={exporting} onExport={() => void exportCollage()} message={message} />

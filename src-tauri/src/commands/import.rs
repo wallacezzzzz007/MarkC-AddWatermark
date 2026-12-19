@@ -2,7 +2,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-use image::codecs::png::PngEncoder;
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ColorType, ImageEncoder};
 
 use crate::domain::export::WatermarkExport;
@@ -19,8 +19,8 @@ pub fn import_files(paths: Vec<String>) -> ImportResult {
 }
 
 #[tauri::command]
-pub fn import_folder(path: String, recursive: bool) -> ImportResult {
-    match collect_folder_images(&PathBuf::from(&path), recursive) {
+pub fn import_folder(path: String) -> ImportResult {
+    match collect_folder_images(&PathBuf::from(&path)) {
         Ok(paths) => import_paths(paths),
         Err(skipped) => ImportResult {
             accepted: Vec::new(),
@@ -107,7 +107,7 @@ pub async fn render_watermark_patches(
                     return Ok(None);
                 };
                 let mut bytes = Vec::new();
-                PngEncoder::new(&mut bytes)
+                PngEncoder::new_with_quality(&mut bytes, CompressionType::Fast, FilterType::Sub)
                     .write_image(
                         patch.image.as_raw(),
                         patch.image.width(),
@@ -135,7 +135,7 @@ fn import_paths(paths: Vec<PathBuf>) -> ImportResult {
 
     for path in paths {
         if path.is_dir() {
-            match collect_folder_images(&path, false) {
+            match collect_folder_images(&path) {
                 Ok(paths) => {
                     let result = import_paths(paths);
                     accepted.extend(result.accepted);
@@ -210,7 +210,34 @@ pub(super) fn encode_base64(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::encode_base64;
+    use super::{encode_base64, import_files, import_folder};
+    use std::fs;
+
+    #[test]
+    fn folder_import_and_drop_skip_nested_directories() {
+        let folder = std::env::temp_dir().join(format!(
+            "markc-folder-import-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let nested = folder.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        let image = image::RgbImage::new(8, 8);
+        image.save(folder.join("top.png")).unwrap();
+        image.save(nested.join("nested.png")).unwrap();
+        fs::write(folder.join("notes.txt"), "skip").unwrap();
+        let path = folder.to_string_lossy().into_owned();
+        for result in [import_folder(path.clone()), import_files(vec![path])] {
+            assert_eq!(result.accepted.len(), 1);
+            assert_eq!(result.accepted[0].filename, "top.png");
+            assert_eq!(result.skipped.len(), 1);
+            assert!(result.skipped[0].path.ends_with("notes.txt"));
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn encodes_base64_with_padding() {

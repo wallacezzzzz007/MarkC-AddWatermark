@@ -1,4 +1,8 @@
-use std::fs;
+use std::{
+    collections::HashMap,
+    fs,
+    sync::{Mutex, OnceLock},
+};
 
 use ab_glyph::{point, Font, FontArc, GlyphId, PxScale, ScaleFont};
 use image::{Rgba, RgbaImage};
@@ -698,10 +702,20 @@ pub(crate) fn parse_hex_color(value: &str) -> Result<[u8; 3], String> {
 }
 
 fn load_font(font_family: &str) -> Result<FontArc, String> {
+    static FONTS: OnceLock<Mutex<HashMap<&'static str, FontArc>>> = OnceLock::new();
+    let mut fonts = FONTS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| "Could not access font cache".to_string())?;
     for candidate in font_candidates(font_family) {
+        if let Some(font) = fonts.get(candidate) {
+            return Ok(font.clone());
+        }
         if let Ok(bytes) = fs::read(candidate) {
-            return FontArc::try_from_vec(bytes)
-                .map_err(|_| format!("Could not parse font at {candidate}"));
+            let font = FontArc::try_from_vec(bytes)
+                .map_err(|_| format!("Could not parse font at {candidate}"))?;
+            fonts.insert(candidate, font.clone());
+            return Ok(font);
         }
     }
 

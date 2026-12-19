@@ -89,7 +89,7 @@ pub fn read_image_asset(path: &Path) -> Result<ImageAsset, SkippedImport> {
     })
 }
 
-pub fn collect_folder_images(path: &Path, recursive: bool) -> Result<Vec<PathBuf>, SkippedImport> {
+pub fn collect_folder_images(path: &Path) -> Result<Vec<PathBuf>, SkippedImport> {
     if !path.is_dir() {
         return Err(skip(
             path,
@@ -100,32 +100,23 @@ pub fn collect_folder_images(path: &Path, recursive: bool) -> Result<Vec<PathBuf
 
     let mut paths = Vec::new();
 
-    if recursive {
-        for entry in walkdir::WalkDir::new(path)
-            .into_iter()
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_type().is_file())
-        {
-            paths.push(entry.path().to_path_buf());
-        }
-    } else {
-        for entry in fs::read_dir(path).map_err(|err| {
+    for entry in fs::read_dir(path).map_err(|err| {
+        skip(
+            path,
+            ImportSkipReason::ReadError,
+            &format!("Could not read folder: {err}"),
+        )
+    })? {
+        let entry = entry.map_err(|err| {
             skip(
                 path,
                 ImportSkipReason::ReadError,
-                &format!("Could not read folder: {err}"),
+                &format!("Could not read folder entry: {err}"),
             )
-        })? {
-            match entry {
-                Ok(entry) => paths.push(entry.path()),
-                Err(err) => {
-                    return Err(skip(
-                        path,
-                        ImportSkipReason::ReadError,
-                        &format!("Could not read folder entry: {err}"),
-                    ));
-                }
-            }
+        })?;
+        let entry_path = entry.path();
+        if entry_path.is_file() {
+            paths.push(entry_path);
         }
     }
 

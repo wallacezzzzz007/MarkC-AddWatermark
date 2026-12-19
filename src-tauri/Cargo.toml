@@ -1,6 +1,6 @@
 [package]
 name = "markc"
-version = "1.2.1"
+version = "1.3.0"
 description = "Batch watermarking desktop app"
 authors = ["wallacezuo"]
 license = "MIT"
@@ -28,3 +28,19 @@ image = "0.25"
 imageproc = "0.25"
 ab_glyph = "0.2"
 walkdir = "2"
+
+# Keep image processing responsive when testing via `pnpm tauri dev`.
+[profile.dev.package.markc]
+opt-level = 2
+
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.png]
+opt-level = 2
+
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+
+[profile.dev.package.ab_glyph_rasterizer]
+opt-level = 2

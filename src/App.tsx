@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import "./App.css";
+import { BorderWorkspace } from "./components/BorderWorkspace";
+import { defaultCanvasBorder } from "./lib/watermarkCanvas";
 import { CollageWorkspace } from "./components/CollageWorkspace";
 import { ControlPane } from "./components/ControlPane";
 import { ImportPane } from "./components/ImportPane";
@@ -10,7 +12,7 @@ import { useLibraryStore } from "./stores/libraryStore";
 import { useTemplateStore } from "./stores/templateStore";
 
 function App() {
-  const [mode, setMode] = useState<"watermark" | "collage">("watermark");
+  const [mode, setMode] = useState<"watermark" | "collage" | "border">("watermark");
   const library = useLibraryStore();
   const editor = useEditorStore();
   const exportStore = useExportStore();
@@ -64,9 +66,10 @@ function App() {
 
   const modeControl = (
     <span className="mode-selector"><select className="mode-select" aria-label="Editing mode" value={mode}
-      onChange={(event) => setMode(event.target.value === "collage" ? "collage" : "watermark")}>
+      onChange={(event) => setMode(event.target.value as typeof mode)}>
       <option value="watermark">Watermark</option>
       <option value="collage">Collage</option>
+      <option value="border">Border</option>
     </select></span>
   );
 
@@ -76,10 +79,11 @@ function App() {
         {mode === "watermark" && (
           <ImportPane exportResults={exportStore.results} library={library} modeControl={modeControl} />
         )}
-        <PreviewPane border={exportStore.outputRules.canvasBorder} asset={library.selectedAsset} editor={editor} isImporting={library.isImporting} />
+        <PreviewPane border={defaultCanvasBorder} asset={library.selectedAsset} editor={editor} isImporting={library.isImporting} />
         <ControlPane editor={editor} exportStore={exportStore} library={library} templateStore={templateStore} />
       </div>
       <CollageWorkspace active={mode === "collage"} modeControl={modeControl} watermarkImages={library.assets} />
+      <BorderWorkspace active={mode === "border"} modeControl={modeControl} />
     </>
   );
 }

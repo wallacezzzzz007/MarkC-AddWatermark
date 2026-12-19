@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::domain::export::{
-    BatchExportProgressEvent, BatchExportRequest, BatchExportResult, ExportResult,
+    BatchExportProgressEvent, BatchExportRequest, BatchExportResult, ExportMode, ExportResult,
     ExportSelectedRequest,
 };
 use crate::processing::exporter;
@@ -20,7 +20,7 @@ impl Drop for ExportGuard {
 
 fn begin_export() -> Result<ExportGuard, String> {
     if EXPORT_ACTIVE.swap(true, Ordering::AcqRel) {
-        return Err("Another watermark export is already running".into());
+        return Err("Another batch export is already running".into());
     }
     Ok(ExportGuard)
 }
@@ -71,7 +71,7 @@ fn run_batch_export(
             .watermark
             .as_ref()
             .is_some_and(|watermark| watermark.is_renderable());
-    if !has_renderable_watermark {
+    if request.mode == ExportMode::Watermark && !has_renderable_watermark {
         return Err("Watermark text is required before export".to_string());
     }
 
@@ -85,6 +85,7 @@ fn run_batch_export(
         let _ = app.emit(
             "batch_export_progress",
             BatchExportProgressEvent {
+                mode: request.mode,
                 completed: results.len(),
                 total,
                 current_path: Some(source_path.clone()),
@@ -93,6 +94,7 @@ fn run_batch_export(
         );
         let item_request = ExportSelectedRequest {
             source_path: source_path.clone(),
+            mode: request.mode,
             watermark: request.watermark.clone(),
             watermarks: request.watermarks.clone(),
             output_rules: request.output_rules.clone(),
@@ -121,6 +123,7 @@ fn run_batch_export(
         let _ = app.emit(
             "batch_export_progress",
             BatchExportProgressEvent {
+                mode: request.mode,
                 completed: results.len(),
                 total,
                 current_path: Some(source_path.clone()),

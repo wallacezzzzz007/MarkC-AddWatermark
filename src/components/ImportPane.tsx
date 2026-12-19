@@ -219,7 +219,7 @@ export function ImportPane({ exportResults, library, modeControl, reorder, reuse
       });
 
       if (!selection || Array.isArray(selection)) return null;
-      return importFolder(selection, false);
+      return importFolder(selection);
     });
   }
 

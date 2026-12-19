@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use image::codecs::jpeg::JpegEncoder;
@@ -7,13 +8,12 @@ use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader, RgbaImage};
 
 use crate::domain::export::MetadataPolicy;
 use crate::domain::export::{
-    CanvasAlignment, CanvasBorder, ExportResult, ExportSelectedRequest, NamingRule, OutputRules,
-    WatermarkExport,
+    CanvasAlignment, CanvasBorder, ExportMode, ExportResult, ExportSelectedRequest, NamingRule,
+    OutputRules, WatermarkExport,
 };
 use crate::processing::metadata::{apply_metadata_policy, read_image_description};
 use crate::processing::renderer::{parse_hex_color, render_text_watermark};
 
-const DEFAULT_EXPORT_FOLDER: &str = "Watermark export";
 const JPEG_QUALITY: u8 = 98;
 
 pub fn export_selected_image(request: &ExportSelectedRequest) -> Result<ExportResult, String> {
@@ -22,7 +22,7 @@ pub fn export_selected_image(request: &ExportSelectedRequest) -> Result<ExportRe
         return Err("Selected source image is not a readable file".to_string());
     }
     let watermarks = renderable_watermarks(request);
-    if watermarks.is_empty() {
+    if request.mode == ExportMode::Watermark && watermarks.is_empty() {
         return Err("At least one visible watermark text is required before export".to_string());
     }
 
@@ -38,15 +38,27 @@ pub fn export_selected_image(request: &ExportSelectedRequest) -> Result<ExportRe
         None
     };
     let mut image = load_source_image(&source_path)?.to_rgba8();
-    for watermark in watermarks {
-        render_text_watermark(&mut image, watermark)?;
+    match request.mode {
+        ExportMode::Watermark => {
+            for watermark in watermarks {
+                render_text_watermark(&mut image, watermark)?;
+            }
+        }
+        ExportMode::Border => {
+            let mut border = request.output_rules.canvas_border.clone();
+            border.enabled = true;
+            image = apply_canvas_border(image, &border)?;
+        }
     }
-
-    let image = apply_canvas_border(image, &request.output_rules.canvas_border)?;
     let width = image.width();
     let height = image.height();
 
-    let output_path = next_output_path(&source_path, &request.output_rules, request.index)?;
+    let output_path = next_output_path(
+        &source_path,
+        &request.output_rules,
+        request.index,
+        request.mode,
+    )?;
     write_image(&output_path, DynamicImage::ImageRgba8(image))?;
     if let Err(error) = apply_metadata_policy(
         &output_path,
@@ -197,8 +209,8 @@ mod tests {
     }
 
     #[test]
-    fn canvas_border_preserves_watermarked_pixels_and_aligns_each_image() {
-        use crate::domain::export::{CanvasAlignment, CanvasBorder};
+    fn border_export_preserves_original_pixels_and_aligns_each_image() {
+        use crate::domain::export::{CanvasAlignment, CanvasBorder, ExportMode};
 
         let dir = test_dir("canvas_border");
         fs::create_dir_all(&dir).unwrap();
@@ -209,8 +221,6 @@ mod tests {
         let original = fs::read(&source).unwrap();
         let mut request = request(source.to_string_lossy().as_ref());
 
-        let normal = export_selected_image(&request).unwrap();
-        let watermarked = image::open(normal.output_path).unwrap().to_rgba8();
         request.output_rules.canvas_border = CanvasBorder {
             enabled: true,
             ratio_width: 2,
@@ -218,13 +228,24 @@ mod tests {
             color: "#123456".into(),
             alignment: CanvasAlignment::Center,
         };
+        let normal = export_selected_image(&request).unwrap();
+        assert_eq!((normal.width, normal.height), (80, 120));
+        assert!(normal
+            .output_path
+            .ends_with("Watermark export/portrait_watermark.png"));
+
+        // Even if old watermark settings are present, Border only copies the source.
+        request.mode = ExportMode::Border;
         let expanded = export_selected_image(&request).unwrap();
+        assert!(expanded
+            .output_path
+            .ends_with("Border export/portrait_border.png"));
         assert_eq!((expanded.width, expanded.height), (240, 120));
         let image = image::open(expanded.output_path).unwrap().to_rgba8();
         assert_eq!(*image.get_pixel(0, 0), Rgba([0x12, 0x34, 0x56, 255]));
         assert_eq!(
             image::imageops::crop_imm(&image, 80, 0, 80, 120).to_image(),
-            watermarked
+            image::open(&source).unwrap().to_rgba8()
         );
         assert_eq!(fs::read(&source).unwrap(), original);
 
@@ -233,12 +254,53 @@ mod tests {
             .save(&landscape)
             .unwrap();
         request.source_path = landscape.to_string_lossy().to_string();
+        request.watermarks.clear();
         request.output_rules.canvas_border.alignment = CanvasAlignment::End;
         let expanded = export_selected_image(&request).unwrap();
         assert_eq!((expanded.width, expanded.height), (240, 120));
         let image = image::open(expanded.output_path).unwrap().to_rgba8();
         assert_eq!(*image.get_pixel(0, 19), Rgba([0x12, 0x34, 0x56, 255]));
         assert_eq!(*image.get_pixel(0, 20), Rgba([10, 20, 30, 255]));
+    }
+
+    #[test]
+    fn border_batch_exports_each_image_without_watermarks() {
+        use crate::domain::export::ExportMode;
+        let dir = test_dir("border_batch");
+        fs::create_dir_all(&dir).unwrap();
+        let portrait = dir.join("portrait.png");
+        let landscape = dir.join("landscape.png");
+        let color = Rgba([35_u8, 60, 80, 255]);
+        ImageBuffer::from_pixel(40, 60, color)
+            .save(&portrait)
+            .unwrap();
+        ImageBuffer::from_pixel(100, 40, color)
+            .save(&landscape)
+            .unwrap();
+
+        let result = export_batch_for_test(&BatchExportRequest {
+            mode: ExportMode::Border,
+            source_paths: vec![
+                portrait.to_string_lossy().into(),
+                landscape.to_string_lossy().into(),
+            ],
+            watermark: None,
+            watermarks: vec![],
+            output_rules: OutputRules::default(),
+        });
+
+        assert_eq!((result.completed, result.failed), (2, 0));
+        for (item, dimensions, suffix) in [
+            (&result.results[0], (120, 60), "portrait_border.png"),
+            (&result.results[1], (100, 50), "landscape_border.png"),
+        ] {
+            assert_eq!((item.width.unwrap(), item.height.unwrap()), dimensions);
+            let path = item.output_path.as_deref().unwrap();
+            assert!(path.ends_with(suffix));
+            let image = image::open(path).unwrap().to_rgba8();
+            assert_eq!(*image.get_pixel(dimensions.0 / 2, dimensions.1 / 2), color);
+            assert_eq!(*image.get_pixel(0, 0), Rgba([255; 4]));
+        }
     }
 
     #[test]
@@ -340,6 +402,7 @@ mod tests {
             .unwrap();
 
         let result = export_batch_for_test(&BatchExportRequest {
+            mode: Default::default(),
             source_paths: vec![
                 source.to_string_lossy().to_string(),
                 missing.to_string_lossy().to_string(),
@@ -602,6 +665,7 @@ mod tests {
         for (offset, source_path) in request.source_paths.iter().enumerate() {
             let item_request = ExportSelectedRequest {
                 source_path: source_path.clone(),
+                mode: request.mode,
                 watermark: request.watermark.clone(),
                 watermarks: request.watermarks.clone(),
                 output_rules: request.output_rules.clone(),
@@ -641,6 +705,7 @@ mod tests {
     fn request(source_path: &str) -> ExportSelectedRequest {
         ExportSelectedRequest {
             source_path: source_path.to_string(),
+            mode: Default::default(),
             output_rules: Default::default(),
             index: 1,
             watermark: None,
@@ -704,6 +769,7 @@ fn next_output_path(
     source_path: &Path,
     output_rules: &OutputRules,
     index: usize,
+    mode: ExportMode,
 ) -> Result<PathBuf, String> {
     let output_folder = if let Some(output_folder) = output_rules
         .output_folder
@@ -715,7 +781,7 @@ fn next_output_path(
         let source_folder = source_path
             .parent()
             .ok_or_else(|| "Could not determine source folder".to_string())?;
-        source_folder.join(DEFAULT_EXPORT_FOLDER)
+        source_folder.join(mode.default_folder())
     };
     fs::create_dir_all(&output_folder)
         .map_err(|err| format!("Could not create export folder: {err}"))?;
@@ -728,7 +794,7 @@ fn next_output_path(
         .extension()
         .and_then(|extension| extension.to_str())
         .unwrap_or("png");
-    let base_name = output_base_name(stem, extension, output_rules, index);
+    let base_name = output_base_name(stem, extension, output_rules, index, mode);
     let mut candidate = output_folder.join(&base_name);
     let mut counter = 2;
 
@@ -745,14 +811,16 @@ fn output_base_name(
     extension: &str,
     output_rules: &OutputRules,
     index: usize,
+    mode: ExportMode,
 ) -> String {
     let index_value = format!("{index:03}");
-    let prefix = sanitize_prefix(&output_rules.custom_prefix);
+    let label = mode.file_label();
+    let prefix = sanitize_prefix(&output_rules.custom_prefix, label);
 
     match output_rules.naming_rule {
-        NamingRule::NameWatermark => format!("{stem}_watermark.{extension}"),
-        NamingRule::WatermarkName => format!("watermark_{stem}.{extension}"),
-        NamingRule::WatermarkIndex => format!("watermark_{index_value}.{extension}"),
+        NamingRule::NameWatermark => format!("{stem}_{label}.{extension}"),
+        NamingRule::WatermarkName => format!("{label}_{stem}.{extension}"),
+        NamingRule::WatermarkIndex => format!("{label}_{index_value}.{extension}"),
         NamingRule::CustomPrefixIndex => format!("{prefix}_{index_value}.{extension}"),
     }
 }
@@ -771,10 +839,10 @@ fn append_collision_suffix(filename: &str, counter: usize) -> String {
     format!("{stem}-{counter}.{extension}")
 }
 
-fn sanitize_prefix(prefix: &str) -> String {
+fn sanitize_prefix(prefix: &str, fallback: &str) -> String {
     let trimmed = prefix.trim();
     if trimmed.is_empty() {
-        return "watermark".to_string();
+        return fallback.to_string();
     }
 
     trimmed
@@ -803,11 +871,14 @@ fn write_image(path: &Path, image: DynamicImage) -> Result<(), String> {
     if extension == "jpg" || extension == "jpeg" {
         let file = fs::File::create(path)
             .map_err(|err| format!("Could not create output image: {err}"))?;
-        let mut encoder = JpegEncoder::new_with_quality(file, JPEG_QUALITY);
+        let mut writer = BufWriter::new(file);
+        let mut encoder = JpegEncoder::new_with_quality(&mut writer, JPEG_QUALITY);
         encoder
             .encode_image(&image)
             .map_err(|err| format!("Could not encode JPEG output: {err}"))?;
-        return Ok(());
+        return writer
+            .flush()
+            .map_err(|err| format!("Could not flush JPEG output: {err}"));
     }
 
     if extension != "png" {
@@ -818,12 +889,16 @@ fn write_image(path: &Path, image: DynamicImage) -> Result<(), String> {
     let file =
         fs::File::create(path).map_err(|err| format!("Could not create output image: {err}"))?;
     // PNG filtering changes compression speed and file size, never decoded pixels.
-    PngEncoder::new_with_quality(file, CompressionType::Fast, FilterType::Sub)
+    let mut writer = BufWriter::new(file);
+    PngEncoder::new_with_quality(&mut writer, CompressionType::Fast, FilterType::Sub)
         .write_image(
             image.as_bytes(),
             image.width(),
             image.height(),
             image.color().into(),
         )
-        .map_err(|err| format!("Could not encode PNG output: {err}"))
+        .map_err(|err| format!("Could not encode PNG output: {err}"))?;
+    writer
+        .flush()
+        .map_err(|err| format!("Could not flush PNG output: {err}"))
 }
